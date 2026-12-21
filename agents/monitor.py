@@ -74,8 +74,9 @@ class MonitorAgent:
 
             if exit_reason and exit_px is not None:
                 evt = self._close_position(pos, exit_px, exit_reason, bars_held)
-                closed_events.append(evt)
                 self.active_positions.pop(pos_id, None)
+                if not evt.get("already_closed"):
+                    closed_events.append(evt)
             else:
                 pos["bars_held"] = bars_held
                 with self.db.connect() as conn:
@@ -99,6 +100,8 @@ class MonitorAgent:
             return partial
         evt = self._close_position(pos, exit_px, reason, int(pos["bars_held"]))
         self.active_positions.pop(pos_id, None)
+        if evt.get("already_closed"):
+            return None
         if partial:
             evt["partial_evt"] = partial
         return evt
@@ -405,12 +408,23 @@ class MonitorAgent:
             conn.execute("UPDATE tickets SET status='CANCELED', decision_reason='FLATTEN' WHERE status IN ('APPROVED','PENDING')")
         for pos_id, pos in list(self.active_positions.items()):
             px = float(mark_prices.get(pos["symbol"]) or pos["entry_price"])
-            closed.append(self._close_position(pos, px, "FLATTEN", int(pos["bars_held"])))
+            evt = self._close_position(pos, px, "FLATTEN", int(pos["bars_held"]))
             self.active_positions.pop(pos_id, None)
+            if not evt.get("already_closed"):
+                closed.append(evt)
         self.db.log_event("monitor", "FLATTEN_ALL", f"Flattened {len(closed)} open positions", level="WARN")
         return closed
 
+    def _db_still_open(self, pos_id: str) -> bool:
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT status FROM positions WHERE id=?", (pos_id,)).fetchone()
+        return bool(row) and row["status"] in ("OPEN", "UNPRICED")
+
     def _close_position(self, pos: Dict[str, Any], exit_px: float, reason: str, bars_held: int) -> Dict[str, Any]:
+        # Guard: the HUD (server.py) may have manually closed this row in SQLite while we held it in memory.
+        if not self._db_still_open(pos["id"]):
+            self.active_positions.pop(pos["id"], None)
+            return {"position_id": pos["id"], "symbol": pos["symbol"], "already_closed": True}
         qty = float(pos["qty"])
         entry_px = float(pos["entry_price"])
         short = str(pos.get("side") or "LONG").upper() == "SHORT"
@@ -438,15 +452,18 @@ class MonitorAgent:
         slippage_usd = round(float(pos.get("slippage_usd", 0.0)) + stop_slip_usd, 4)
         net = round(gross - total_fees - funding_usd - slippage_usd, 4)
         with self.db.connect() as conn:
-            conn.execute(
+            cur = conn.execute(
                 """
                 UPDATE positions
                 SET status='CLOSED', stop_price=?, closed_at=?, bars_held=?, exit_reason=?, exit_price=?,
                     gross_pnl_usd=?, fees_usd=?, funding_usd=?, slippage_usd=?, net_pnl_usd=?
-                WHERE id=?
+                WHERE id=? AND status IN ('OPEN', 'UNPRICED')
                 """,
                 (float(pos["stop_price"]), time.time(), bars_held, reason, exit_px, gross, total_fees, funding_usd, slippage_usd, net, pos["id"]),
             )
+            if cur.rowcount == 0:
+                self.active_positions.pop(pos["id"], None)
+                return {"position_id": pos["id"], "symbol": pos["symbol"], "already_closed": True}
             if pos.get("stop_cloid"):
                 conn.execute(
                     "UPDATE orders SET status=?, updated_at=? WHERE cloid=?",

@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
 
@@ -18,7 +19,7 @@ DB_PATH = DATA_DIR / "desk.db"
 from governor import RiskGovernor
 from agents.monitor import MonitorAgent
 from agents.reporter import ReporterAgent
-from controls import build_go_live_guard, handle_control_go_live, handle_control_pause
+from controls import ManualCloseError, build_go_live_guard, handle_control_go_live, handle_control_pause, manual_close_position
 from payouts import execute_payout, get_payout_status
 
 STATIC_INDEX = DESK_ROOT / "static" / "index.html"
@@ -876,6 +877,25 @@ class DeskHandler(BaseHTTPRequestHandler):
             confirm = str(body.get("confirm", ""))
             res = execute_payout(db, settings, venue, amount, confirm)
             self._send_json(res, 200 if res.get("ok") else 400)
+            return
+
+        m = re.match(r"^/api/positions/([^/]+)/close/?$", parsed.path)
+        if m:
+            try:
+                body = self._read_json_body()
+            except ValueError:
+                body = {}
+            override = body.get("exit_price_override") if isinstance(body, dict) else None
+            try:
+                res = manual_close_position(db, settings, unquote(m.group(1)),
+                                            exit_price_override=float(override) if override not in (None, "") else None)
+            except ManualCloseError as exc:
+                self._send_json({"ok": False, "error": exc.message}, exc.status)
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": f"manual_close_failed: {exc}"}, 500)
+                return
+            self._send_json(res, 200)
             return
 
         if parsed.path == "/api/flatten":

@@ -1509,6 +1509,26 @@
     .payout-form-row { flex-direction: column; align-items: stretch; }
     .ops-input.amt, .ops-input.confirm { width: 100%; }
   }
+  /* ===== Manual CLOSE NOW ===== */
+  .pos-actions { display:flex; justify-content:flex-end; margin-top:8px; }
+  .pos-close-btn {
+    font-family: var(--font-display); font-size:10.5px; letter-spacing:1.6px; font-weight:700;
+    color:#ff4fa8; background: rgba(255, 31, 143, 0.08); border:1px solid rgba(255, 31, 143, 0.7);
+    border-radius:3px; padding:7px 14px; min-height:34px; cursor:pointer; touch-action:manipulation;
+    text-shadow:0 0 8px rgba(255,31,143,0.8); box-shadow:0 0 10px rgba(255,31,143,0.25), inset 0 0 8px rgba(255,31,143,0.12);
+    transition: transform .08s ease, background .15s ease;
+  }
+  .pos-close-btn:active { transform: scale(0.96); }
+  .pos-close-btn.armed { color:#fff; background: rgba(255, 20, 70, 0.35); border-color:#ff2050; animation: closePulse 0.7s ease-in-out infinite alternate; }
+  .pos-close-btn.busy { opacity:.65; pointer-events:none; animation:none; }
+  @keyframes closePulse { from { box-shadow:0 0 8px rgba(255,32,80,.5); } to { box-shadow:0 0 22px rgba(255,32,80,1), inset 0 0 12px rgba(255,32,80,.5); } }
+  .pos-prices span { white-space: nowrap; }
+  @media (max-width: 900px) {
+    .pos-prices { display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:6px 10px; align-items:start; }
+    .pos-prices span { display:flex; flex-direction:column; gap:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .pos-prices b { overflow:hidden; text-overflow:ellipsis; }
+    .pos-actions .pos-close-btn { width:100%; }
+  }
 </style>
 </head>
 <body>
@@ -3252,7 +3272,7 @@
             <div class="pos-prices">
               <span>ENTRY <b>${fmtPx(p.entry_price)}</b></span>
               <span>MARK <b>${fmtPx(p.mark_price)}</b> ${p.mark_live ? "<span style='color:var(--cyan)'>●</span>" : ""}</span>
-              <span>QTY <b>${p.qty}</b></span>
+              <span>QTY <b>${fmtQty(p.qty)}</b></span>
               <span>NOTIONAL <b>${fmtUsd(p.notional_usd)}</b></span>
               <span>LEV <b>${(p.applied_leverage ?? 0).toFixed(2)}x (${Math.round(p.margin_leverage ?? 1)}x)</b></span>
               <span>RISK <b>${fmtUsd(p.risk_usd)}</b></span>
@@ -3266,6 +3286,7 @@
               <span class="lbl-entry">ENTRY ${fmtPx(p.entry_price)}</span>
               <span class="lbl-target">TARGET ${fmtPx(p.target_price)} (+2R)</span>
             </div>
+            <div class="pos-actions">${closeBtnHtml(p.id)}</div>
           </div>`;
       }).join("");
     }
@@ -3679,6 +3700,59 @@
       fetchSignalsPage({ reset: false, limit: 100 });
     }
   }, { passive: true });
+
+  // ==================== MANUAL CLOSE NOW (2-tap, survives 2s re-render) ====================
+  let armedCloseId = null, armedCloseUntil = 0, closingId = null, armTimer = null;
+  function fmtQty(q) {
+    const v = Number(q); if (!isFinite(v)) return String(q ?? "-");
+    const a = Math.abs(v);
+    let mn, mx;
+    if (a >= 10000) { mn = 0; mx = 0; } else if (a >= 1000) { mn = 0; mx = 2; } else if (a >= 1) { mn = 2; mx = 3; } else { mn = 4; mx = 5; }
+    return v.toLocaleString("en-US", { minimumFractionDigits: mn, maximumFractionDigits: mx });
+  }
+  function escAttr(v) { return String(v).replace(/[&"<>]/g, c => ({"&":"&amp;", '"':"&quot;", "<":"&lt;", ">":"&gt;"}[c])); }
+  function closeBtnHtml(id) {
+    if (closingId === id) return `<button type="button" class="pos-close-btn busy" data-close-id="${escAttr(id)}">CLOSING...</button>`;
+    const armed = armedCloseId === id && Date.now() < armedCloseUntil;
+    return `<button type="button" class="pos-close-btn${armed ? " armed" : ""}" data-close-id="${escAttr(id)}">${armed ? "CONFIRM CLOSE" : "CLOSE NOW"}</button>`;
+  }
+  function resetArmedBtn() {
+    armedCloseId = null; armedCloseUntil = 0;
+    document.querySelectorAll(".pos-close-btn.armed").forEach(b => { b.classList.remove("armed"); b.textContent = "CLOSE NOW"; });
+  }
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest && e.target.closest(".pos-close-btn");
+    if (!btn) return;
+    e.preventDefault();
+    const id = btn.dataset.closeId;
+    if (closingId) return;
+    if (armedCloseId === id && Date.now() < armedCloseUntil) {
+      clearTimeout(armTimer); armedCloseId = null; armedCloseUntil = 0; closingId = id;
+      btn.classList.remove("armed"); btn.classList.add("busy"); btn.textContent = "CLOSING...";
+      haptic("confirm");
+      try {
+        const res = await fetch(`/api/positions/${encodeURIComponent(id)}/close`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const j = await res.json().catch(() => ({}));
+        if (res.ok && j.ok) {
+          showToast(`CLOSED ${j.side} ${j.symbol} @ ${fmtPx(j.exit_price)} // NET ${fmtUsd(j.net_pnl_usd, true)}`, Number(j.net_pnl_usd) < 0);
+        } else {
+          showToast(`CLOSE FAILED: ${j.error || res.status}`, true);
+        }
+      } catch (err) {
+        showToast("CLOSE FAILED: NETWORK", true);
+      } finally {
+        closingId = null;
+        try { await pollState(); } catch (_) {}
+      }
+      return;
+    }
+    resetArmedBtn();
+    armedCloseId = id; armedCloseUntil = Date.now() + 4000;
+    btn.classList.add("armed"); btn.textContent = "CONFIRM CLOSE";
+    haptic("tap");
+    clearTimeout(armTimer);
+    armTimer = setTimeout(resetArmedBtn, 4050);
+  });
 
   // ==================== 6. LIVE POLLING & EVENT-DRIVEN TELEMETRY ====================
   async function pollState() {
