@@ -566,6 +566,8 @@
     width: 100%;
     height: 100%;
     display: block;
+    touch-action: pan-y;
+    cursor: pointer;
   }
   .breakers-strip {
     display: grid;
@@ -1485,7 +1487,7 @@
     .eq-panel { flex: none; height: 230px; }
     .pos-panel { flex: none; min-height: 200px; max-height: 420px; }
     .radar-panel { flex: none; }
-    .radar-wrap { flex: none; width: 100%; max-width: 340px; aspect-ratio: 1 / 1; height: auto; margin: 0 auto; }
+    .radar-wrap { flex: none; width: 100%; max-width: 360px; aspect-ratio: 1 / 1; height: auto; margin: 0 auto; }
     .meme-panel { flex: none; }
     .tape-panel { min-height: 320px; max-height: none; }
     .copy-panel { min-height: 240px; max-height: 460px; }
@@ -1591,7 +1593,7 @@
     <section class="col-stack">
       <div id="radarPanel" class="hud-panel radar-panel">
         <div class="panel-hdr">
-          <div class="panel-title"><span class="dot"></span>8-AGENT NEURAL RADAR // HEX-CORE</div>
+          <div class="panel-title"><span class="dot"></span>8-AGENT NEURAL RADAR // STAR-CORE</div>
           <div id="radarMeta" class="panel-meta">8/8 HEARTBEATS</div>
         </div>
         <div class="radar-wrap">
@@ -1828,6 +1830,149 @@
   const agentShockwaves = []; // { idx, startMs, dur, color }
   const agentBeams = [];      // { idx, startMs, dur, color }
   let hexCoreFlare = null;    // { startMs, dur, color }
+  let radarVisible = true;
+  const HUD_FONT = getComputedStyle(document.body).fontFamily || "monospace";
+
+  // 8 Nested 3D Gyroscopic Wheels (R1 innermost -> R8 outermost), mapped 1:1 to the 8 agents
+  const STAR_WHEEL_SPECS = [
+    { agent: "scout",    rFrac: 0.27, hex: "#88fbff", rgb: [136, 251, 255], speed:  1.68, tiltX:  0.55, tiltY:  0.38, tiltZ:  0.10, precX:  0.22, precY: -0.18, beads: 2, style: "plasma"   },
+    { agent: "verifier", rFrac: 0.33, hex: "#00f6ff", rgb: [  0, 246, 255], speed: -1.42, tiltX: -0.82, tiltY:  0.62, tiltZ:  0.48, precX: -0.17, precY:  0.24, beads: 2, style: "ticks"    },
+    { agent: "lab",      rFrac: 0.39, hex: "#00ffbf", rgb: [  0, 255, 191], speed:  1.20, tiltX:  1.12, tiltY: -0.45, tiltZ:  0.95, precX:  0.15, precY:  0.19, beads: 2, style: "dashed"   },
+    { agent: "cost",     rFrac: 0.45, hex: "#38b6ff", rgb: [ 56, 182, 255], speed: -1.02, tiltX: -0.42, tiltY: -1.05, tiltZ:  1.42, precX: -0.20, precY: -0.14, beads: 2, style: "solid"    },
+    { agent: "planner",  rFrac: 0.51, hex: "#a875ff", rgb: [168, 117, 255], speed:  0.88, tiltX:  0.78, tiltY:  0.95, tiltZ: -0.72, precX:  0.13, precY: -0.21, beads: 3, style: "plasma"   },
+    { agent: "executor", rFrac: 0.57, hex: "#ff4fd8", rgb: [255,  79, 216], speed: -0.76, tiltX: -1.18, tiltY:  0.34, tiltZ: -1.15, precX: -0.16, precY:  0.15, beads: 3, style: "ticks"    },
+    { agent: "monitor",  rFrac: 0.63, hex: "#00e5ff", rgb: [  0, 229, 255], speed:  0.65, tiltX:  0.32, tiltY: -0.78, tiltZ:  0.62, precX:  0.11, precY:  0.13, beads: 2, style: "notches"  },
+    { agent: "reporter", rFrac: 0.69, hex: "#64f5ff", rgb: [100, 245, 255], speed: -0.54, tiltX: -0.68, tiltY: -0.52, tiltZ: -0.38, precX: -0.10, precY: -0.12, beads: 4, style: "meridian" },
+  ];
+
+  const starCore = {
+    lastMs: performance.now(),
+    time: 0,
+    frameCount: 0,
+    corePulse: 0,
+    supernova: 0,
+    copyFlare: 0,
+    blockRipple: 0,
+    globalSurge: 0,
+    alertMix: 0,
+    wheels: STAR_WHEEL_SPECS.map((s, i) => ({
+      idx: i,
+      theta: i * 0.85,
+      px: 0,
+      py: 0,
+      flare: 0,
+      torque: 0,
+      health: 1, // 1=ok, 0.5=aging, 0=stale
+    })),
+    // 18 tight 3D orbiting atomic plasma sparks around the star nucleus
+    electrons: Array.from({ length: 18 }, (_, i) => ({
+      rFrac: 0.14 + (i % 5) * 0.028,
+      ang: (i / 18) * Math.PI * 2,
+      speed: (i % 2 === 0 ? 1 : -1) * (2.6 + (i % 4) * 0.65),
+      tx: (i * 0.71) % (Math.PI * 2),
+      ty: (i * 1.13) % (Math.PI * 2),
+      tz: (i * 0.47) % (Math.PI * 2),
+      rgb: i % 3 === 0 ? [255, 255, 255] : (i % 3 === 1 ? [0, 246, 255] : [186, 117, 255]),
+      size: 1.4 + (i % 3) * 0.55,
+    })),
+    shockwaves: [], // { r, maxR, alpha, rgb, tiltX, tiltY }
+    sparks: [],     // { x, y, z, vx, vy, vz, life, maxLife, rgb, size }
+    lastLabelBounds: [],
+  };
+
+  function spawnStarSparks(count, rgb, speedScale = 1.0) {
+    for (let i = 0; i < count; i++) {
+      const u = Math.random() * 2 - 1;
+      const phi = Math.random() * Math.PI * 2;
+      const s = Math.sqrt(Math.max(0, 1 - u * u));
+      const spd = (0.55 + Math.random() * 1.35) * speedScale;
+      starCore.sparks.push({
+        x: s * Math.cos(phi) * 0.06,
+        y: s * Math.sin(phi) * 0.06,
+        z: u * 0.06,
+        vx: s * Math.cos(phi) * spd,
+        vy: s * Math.sin(phi) * spd,
+        vz: u * spd,
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.55,
+        rgb: Math.random() < 0.3 ? [255, 255, 255] : rgb,
+        size: 1.3 + Math.random() * 1.9,
+      });
+    }
+    if (starCore.sparks.length > 140) {
+      starCore.sparks.splice(0, starCore.sparks.length - 140);
+    }
+  }
+
+  function spawnStarShockwave(rgb, maxRFrac = 0.88) {
+    starCore.shockwaves.push({
+      r: 0.12,
+      maxR: maxRFrac,
+      alpha: 1.0,
+      rgb,
+      tiltX: (Math.random() - 0.5) * 1.1,
+      tiltY: (Math.random() - 0.5) * 1.1,
+    });
+    if (starCore.shockwaves.length > 8) starCore.shockwaves.shift();
+  }
+
+  function triggerWheelHeartbeat(idx, ok) {
+    const wh = starCore.wheels[idx];
+    if (!wh) return;
+    wh.flare = 1.0;
+    wh.torque = Math.min(4.0, wh.torque + (ok ? 2.6 : 1.2));
+    starCore.corePulse = Math.min(1.0, starCore.corePulse + 0.38);
+    const spec = STAR_WHEEL_SPECS[idx];
+    spawnStarSparks(5, ok ? spec.rgb : [255, 45, 115], 0.72);
+  }
+
+  function triggerStarSupernova(rgb = [0, 255, 200], intensity = 1.0) {
+    starCore.supernova = Math.min(1.3, Math.max(starCore.supernova, intensity));
+    starCore.corePulse = 1.0;
+    starCore.globalSurge = Math.min(3.8, starCore.globalSurge + 2.5 * intensity);
+    starCore.wheels.forEach((wh, i) => {
+      wh.flare = Math.max(wh.flare, 0.75 * intensity);
+      wh.torque = Math.min(4.2, wh.torque + (1.6 - i * 0.1) * intensity);
+    });
+    spawnStarShockwave(rgb, 0.92);
+    spawnStarShockwave([255, 255, 255], 0.72);
+    spawnStarSparks(Math.round(28 * intensity), rgb, 1.35 * intensity);
+  }
+
+  function triggerStarBlockRipple() {
+    starCore.blockRipple = 1.0;
+    const outer = starCore.wheels[7];
+    if (outer) {
+      outer.flare = Math.max(outer.flare, 0.9);
+      outer.torque = Math.min(3.5, outer.torque + 1.8);
+    }
+    spawnStarShockwave([255, 45, 150], 0.78);
+    spawnStarSparks(10, [255, 45, 150], 0.9);
+  }
+
+  function triggerStarCopyFlare() {
+    starCore.copyFlare = 1.0;
+    starCore.corePulse = 0.9;
+    starCore.globalSurge = Math.min(3.2, starCore.globalSurge + 1.4);
+    for (const idx of [1, 2, 3]) {
+      if (starCore.wheels[idx]) {
+        starCore.wheels[idx].flare = 1.0;
+        starCore.wheels[idx].torque = Math.min(3.8, starCore.wheels[idx].torque + 2.2);
+      }
+    }
+    spawnStarShockwave([255, 212, 96], 0.84);
+    spawnStarSparks(18, [255, 212, 96], 1.1);
+  }
+
+  // Expose lightweight read-only debug/verification hook
+  window.__radarDebug = {
+    getStats: () => ({
+      frameCount: starCore.frameCount,
+      wheelCount: starCore.wheels.length,
+      labelBounds: starCore.lastLabelBounds,
+    }),
+    triggerBurst: () => triggerStarSupernova([0, 246, 255], 1.05),
+  };
   let eqDeltaFlare = null;    // { dir: 1|-1, startMs, dur }
   const prevKpiVals = {};
 
@@ -2342,114 +2487,504 @@
     ctx.restore();
   }
 
-  // ==================== 4. HOLOGRAPHIC 8-AGENT NEURAL RADAR (EVENT-DRIVEN) ====================
-  function drawAgentRadar() {
+  // ==================== 4. 3D ATOMIC STAR-CORE & 8-AGENT NESTED GYROSCOPIC WHEELS ====================
+  function rot3D(x, y, z, rx, ry, rz) {
+    // Rotate around X
+    const cx = Math.cos(rx), sx = Math.sin(rx);
+    const y1 = y * cx - z * sx;
+    const z1 = y * sx + z * cx;
+    // Rotate around Y
+    const cy = Math.cos(ry), sy = Math.sin(ry);
+    const x2 = x * cy + z1 * sy;
+    const z2 = -x * sy + z1 * cy;
+    // Rotate around Z
+    const cz = Math.cos(rz), sz = Math.sin(rz);
+    return [x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2];
+  }
+
+  function mixRgb(a, b, t) {
+    return [
+      Math.round(a[0] + (b[0] - a[0]) * t),
+      Math.round(a[1] + (b[1] - a[1]) * t),
+      Math.round(a[2] + (b[2] - a[2]) * t),
+    ];
+  }
+
+  function drawAgentRadar(nowMs) {
+    if (!radarVisible || document.hidden) {
+      starCore.lastMs = nowMs || performance.now();
+      return;
+    }
     const c = $("radarCanvas");
     const ctx = c.getContext("2d");
     const rect = c.getBoundingClientRect();
     const w = rect.width;
     const h = rect.height;
+    if (w < 20 || h < 20) return;
+
+    const now = nowMs || performance.now();
+    const dt = Math.min(0.05, Math.max(0.001, (now - starCore.lastMs) / 1000));
+    starCore.lastMs = now;
+    starCore.time += dt;
+    starCore.frameCount++;
+
     ctx.clearRect(0, 0, w, h);
 
-    const nowMs = performance.now();
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const maxR = Math.min(w, h) * 0.39;
-
-    // Static precision concentric rings (no fake rotating sweep)
-    for (const frac of [0.38, 0.7, 1.0]) {
-      ctx.strokeStyle = frac === 1.0 ? "rgba(0, 246, 255, 0.34)" : "rgba(0, 246, 255, 0.15)";
-      ctx.lineWidth = frac === 1.0 ? 1.3 : 1;
-      ctx.beginPath();
-      ctx.arc(cx, cy, maxR * frac, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    // Generous outer margin so all 8 agent labels (especially MONITOR & LAB) are 100% unclipped even at 360px
+    const maxR = Math.min(w, h) * 0.365;
+    const fov = maxR * 3.1;
 
     const agents = (liveState && liveState.agents) ? liveState.agents : [];
-    const killed = liveState && liveState.kill_switch;
-    const nodeCoords = [];
+    const killed = Boolean(liveState && liveState.kill_switch);
+    const anyBreakerTripped = Boolean(liveState && (liveState.circuit_breakers || []).some(b => b.active));
+    const allPaused = Boolean(liveState && liveState.lanes_paused && liveState.lanes_paused.perp && liveState.lanes_paused.meme);
+    const inAlert = killed || anyBreakerTripped || allPaused;
 
-    // Draw 8 orbital agent nodes (steady state unless a real heartbeat tick fired)
-    agents.forEach((ag, i) => {
+    // Smoothly step global core telemetry physics
+    starCore.alertMix += ((inAlert ? 1 : 0) - starCore.alertMix) * Math.min(1, dt * 3.2);
+    starCore.corePulse = Math.max(0, starCore.corePulse - dt * 1.45);
+    starCore.supernova = Math.max(0, starCore.supernova - dt * 1.15);
+    starCore.copyFlare = Math.max(0, starCore.copyFlare - dt * 1.05);
+    starCore.blockRipple = Math.max(0, starCore.blockRipple - dt * 1.35);
+    starCore.globalSurge *= Math.exp(-dt * 2.1);
+
+    // Update each of the 8 agent-bound 3D gyroscopic wheels
+    const alertCadence = 1 - starCore.alertMix * 0.32;
+    for (let i = 0; i < 8; i++) {
+      const spec = STAR_WHEEL_SPECS[i];
+      const wh = starCore.wheels[i];
+      const ag = agents[i];
+      let health = 1;
+      if (ag) {
+        const ok = ag.status === "OK" && ag.age_s < 1200;
+        const aging = ok && ag.age_s >= 300;
+        health = !ok ? 0 : (aging ? 0.5 : 1);
+      }
+      wh.health = health;
+      const healthSpeed = health === 1 ? 1.0 : (health === 0.5 ? 0.72 : 0.28);
+      const speedMult = healthSpeed * alertCadence * (1 + wh.torque + starCore.globalSurge);
+      wh.theta += spec.speed * speedMult * dt;
+      wh.px += spec.precX * (0.75 + starCore.globalSurge * 0.35) * dt;
+      wh.py += spec.precY * (0.75 + starCore.globalSurge * 0.35) * dt;
+      wh.flare = Math.max(0, wh.flare - dt * 0.95);
+      wh.torque *= Math.exp(-dt * 2.6);
+    }
+
+    // Update 3D orbiting atomic plasma sparks around nucleus
+    for (const el of starCore.electrons) {
+      el.ang += el.speed * (1 + starCore.globalSurge * 0.8 + starCore.supernova * 1.4) * dt;
+    }
+
+    // Update 3D shockwaves
+    for (let i = starCore.shockwaves.length - 1; i >= 0; i--) {
+      const sw = starCore.shockwaves[i];
+      sw.r += dt * 1.15;
+      sw.alpha = Math.max(0, 1 - (sw.r / sw.maxR));
+      if (sw.r >= sw.maxR || sw.alpha <= 0.01) starCore.shockwaves.splice(i, 1);
+    }
+
+    // Update 3D radial explosion sparks
+    for (let i = starCore.sparks.length - 1; i >= 0; i--) {
+      const sp = starCore.sparks[i];
+      sp.life += dt;
+      if (sp.life >= sp.maxLife) { starCore.sparks.splice(i, 1); continue; }
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.z += sp.vz * dt;
+      const drag = Math.exp(-dt * 2.4);
+      sp.vx *= drag; sp.vy *= drag; sp.vz *= drag;
+    }
+
+    // ---- LAYER 1: Outer orbital calibration ring & delicate spokes to 8 agent nodes ----
+    const rimRgb = mixRgb([0, 246, 255], [255, 45, 115], starCore.alertMix);
+    ctx.save();
+    ctx.strokeStyle = `rgba(${rimRgb[0]},${rimRgb[1]},${rimRgb[2]},0.26)`;
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Subtle spherical containment halo ring around the 8-wheel sphere
+    ctx.strokeStyle = `rgba(${rimRgb[0]},${rimRgb[1]},${rimRgb[2]},0.11)`;
+    ctx.lineWidth = 0.9;
+    ctx.setLineDash([3, 5]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, maxR * 0.74, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    const nodeCoords = [];
+    for (let i = 0; i < 8; i++) {
       const ang = (i / 8) * Math.PI * 2 - Math.PI / 2;
       const nx = cx + Math.cos(ang) * maxR;
       const ny = cy + Math.sin(ang) * maxR;
       nodeCoords[i] = { nx, ny, ang };
 
-      const ok = ag.status === "OK" && ag.age_s < 1200;
-      const aging = ok && ag.age_s >= 300;
-      const nodeColor = !ok ? "#ff1f8f" : (aging ? "#ffc83c" : "#00f6ff");
-
-      // Static spoke
-      ctx.strokeStyle = !ok ? "rgba(255, 31, 143, 0.32)" : (aging ? "rgba(255, 200, 60, 0.24)" : "rgba(0, 246, 255, 0.20)");
-      ctx.lineWidth = 1.1;
+      const ag = agents[i];
+      const ok = !ag || (ag.status === "OK" && ag.age_s < 1200);
+      const aging = ag && ok && ag.age_s >= 300;
+      const wh = starCore.wheels[i];
+      // Connect node softly to outer sphere boundary (keeps interior clean for the 8 3D wheels)
+      const ix = cx + Math.cos(ang) * (maxR * 0.73);
+      const iy = cy + Math.sin(ang) * (maxR * 0.73);
+      ctx.strokeStyle = !ok
+        ? "rgba(255, 31, 143, 0.36)"
+        : (aging ? "rgba(255, 200, 60, 0.26)" : `rgba(0, 246, 255, ${(0.18 + wh.flare * 0.48).toFixed(2)})`);
+      ctx.lineWidth = 1.0 + wh.flare * 1.1;
       ctx.beginPath();
       ctx.moveTo(nx, ny);
-      ctx.lineTo(cx, cy);
+      ctx.lineTo(ix, iy);
       ctx.stroke();
+    }
 
-      // Steady node circle
+    // ---- LAYER 2: Project all 8 nested 3D wheels & split into BACK (z < 0) and FRONT (z >= 0) ----
+    const SEGMENTS = 56;
+    const backSegs = [];
+    const frontSegs = [];
+    const backBeads = [];
+    const frontBeads = [];
+
+    for (let wi = 0; wi < 8; wi++) {
+      const spec = STAR_WHEEL_SPECS[wi];
+      const wh = starCore.wheels[wi];
+      const R = maxR * spec.rFrac;
+
+      // Determine wheel plasma color from agent health + alert + copy/block events
+      let rgb = spec.rgb;
+      if (wh.health === 0) {
+        rgb = [255, 48, 92];
+      } else if (wh.health === 0.5) {
+        rgb = [255, 198, 60];
+      } else {
+        if (starCore.alertMix > 0.02) rgb = mixRgb(rgb, [255, 56, 96], starCore.alertMix * 0.78);
+        if (starCore.copyFlare > 0.02 && (wi >= 1 && wi <= 3)) rgb = mixRgb(rgb, [255, 214, 96], starCore.copyFlare * 0.85);
+        if (starCore.blockRipple > 0.02 && wi === 7) rgb = mixRgb(rgb, [255, 35, 150], starCore.blockRipple * 0.9);
+        if (wh.flare > 0.02) rgb = mixRgb(rgb, [255, 255, 255], wh.flare * 0.55);
+      }
+
+      const rx = spec.tiltX + Math.sin(wh.px) * 0.42;
+      const ry = spec.tiltY + Math.cos(wh.py) * 0.42;
+      const rz = spec.tiltZ + Math.sin(wh.px * 0.6 + wi) * 0.25;
+
+      // Pre-compute ring vertices in 3D
+      const pts = new Array(SEGMENTS);
+      for (let s = 0; s < SEGMENTS; s++) {
+        const a = (s / SEGMENTS) * Math.PI * 2 + wh.theta;
+        const p3 = rot3D(Math.cos(a) * R, Math.sin(a) * R, 0, rx, ry, rz);
+        const sc = fov / (fov - p3[2]);
+        pts[s] = {
+          sx: cx + p3[0] * sc,
+          sy: cy + p3[1] * sc,
+          z: p3[2],
+          sc,
+          s,
+        };
+      }
+
+      const baseDim = wh.health === 0 ? 0.36 : (wh.health === 0.5 ? 0.68 : 1.0);
+      const flareBoost = wh.flare * 0.65 + starCore.supernova * 0.35;
+
+      for (let s = 0; s < SEGMENTS; s++) {
+        // Subtle dashed / calibrated styling on select wheels for unmistakable visual distinction
+        if (spec.style === "dashed" && (s % 4 === 3)) continue;
+        const p0 = pts[s];
+        const p1 = pts[(s + 1) % SEGMENTS];
+        const zMid = (p0.z + p1.z) * 0.5;
+        const depthNorm = Math.max(0, Math.min(1, (zMid / R + 1) * 0.5)); // 0=far back, 1=closest front
+        const alpha = Math.min(1, (0.14 + depthNorm * 0.68) * baseDim + flareBoost * (0.25 + depthNorm * 0.55));
+        const width = (0.65 + depthNorm * 1.15) * (1 + wh.flare * 0.72 + starCore.supernova * 0.35) * (wi === 0 || wi === 7 ? 1.12 : 0.96);
+
+        const seg = {
+          x0: p0.sx, y0: p0.sy, x1: p1.sx, y1: p1.sy,
+          z: zMid, rgb, alpha, width,
+          glow: wh.flare > 0.15 || starCore.supernova > 0.2 || (spec.style === "plasma" && depthNorm > 0.62),
+          tick: (spec.style === "ticks" && s % 7 === 0) || (spec.style === "notches" && s % 14 === 0) || (spec.style === "meridian" && s % 7 === 0),
+          tickLen: spec.style === "notches" ? 4.2 : 2.6,
+        };
+        if (zMid < 0) backSegs.push(seg);
+        else frontSegs.push(seg);
+      }
+
+      // Glowing energy beads orbiting directly on this wheel's 3D rim
+      for (let b = 0; b < spec.beads; b++) {
+        const ba = wh.theta * (1.35 + b * 0.15) + (b / spec.beads) * Math.PI * 2;
+        const p3 = rot3D(Math.cos(ba) * R, Math.sin(ba) * R, 0, rx, ry, rz);
+        const sc = fov / (fov - p3[2]);
+        const depthNorm = Math.max(0, Math.min(1, (p3[2] / R + 1) * 0.5));
+        const bead = {
+          sx: cx + p3[0] * sc,
+          sy: cy + p3[1] * sc,
+          z: p3[2],
+          r: (1.5 + depthNorm * 1.6) * (1 + wh.flare * 0.65),
+          rgb: wh.flare > 0.25 ? [255, 255, 255] : rgb,
+          alpha: Math.min(1, (0.35 + depthNorm * 0.65) * baseDim + wh.flare * 0.4),
+        };
+        if (p3[2] < 0) backBeads.push(bead);
+        else frontBeads.push(bead);
+      }
+    }
+
+    // Split 3D orbiting atomic electrons into back / front of nucleus
+    const backElec = [];
+    const frontElec = [];
+    for (const el of starCore.electrons) {
+      const er = maxR * el.rFrac * (1 + starCore.supernova * 0.28);
+      const p3 = rot3D(Math.cos(el.ang) * er, Math.sin(el.ang) * er, 0, el.tx + starCore.time * 0.35, el.ty - starCore.time * 0.28, el.tz);
+      const tAng = el.ang - (el.speed > 0 ? 0.28 : -0.28);
+      const t3 = rot3D(Math.cos(tAng) * er, Math.sin(tAng) * er, 0, el.tx + starCore.time * 0.35, el.ty - starCore.time * 0.28, el.tz);
+      const sc = fov / (fov - p3[2]);
+      const tsc = fov / (fov - t3[2]);
+      const item = {
+        sx: cx + p3[0] * sc, sy: cy + p3[1] * sc,
+        tx: cx + t3[0] * tsc, ty: cy + t3[1] * tsc,
+        z: p3[2],
+        r: el.size * sc,
+        rgb: starCore.alertMix > 0.5 ? [255, 110, 90] : el.rgb,
+      };
+      if (p3[2] < 0) backElec.push(item);
+      else frontElec.push(item);
+    }
+
+    const drawSegmentList = (list, isFront) => {
+      list.sort((a, b) => a.z - b.z);
       ctx.save();
-      ctx.fillStyle = "rgba(4, 10, 26, 0.94)";
-      ctx.strokeStyle = nodeColor;
-      ctx.lineWidth = 2;
-      ctx.shadowColor = nodeColor;
-      ctx.shadowBlur = ok ? 10 : 12;
+      ctx.lineCap = "round";
+      if (isFront) ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < list.length; i++) {
+        const sg = list[i];
+        const [r, g, b] = sg.rgb;
+        if (sg.glow && isFront) {
+          ctx.strokeStyle = `rgba(${r},${g},${b},${(sg.alpha * 0.26).toFixed(3)})`;
+          ctx.lineWidth = sg.width * 3.1;
+          ctx.beginPath();
+          ctx.moveTo(sg.x0, sg.y0);
+          ctx.lineTo(sg.x1, sg.y1);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = `rgba(${r},${g},${b},${sg.alpha.toFixed(3)})`;
+        ctx.lineWidth = sg.width;
+        ctx.beginPath();
+        ctx.moveTo(sg.x0, sg.y0);
+        ctx.lineTo(sg.x1, sg.y1);
+        ctx.stroke();
+
+        // Crisp perpendicular calibration ticks on front arcs
+        if (sg.tick && isFront) {
+          const dx = sg.x1 - sg.x0, dy = sg.y1 - sg.y0;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len * sg.tickLen, ny = dx / len * sg.tickLen;
+          ctx.strokeStyle = `rgba(${r},${g},${b},${Math.min(1, sg.alpha * 0.85).toFixed(3)})`;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(sg.x0 - nx, sg.y0 - ny);
+          ctx.lineTo(sg.x0 + nx, sg.y0 + ny);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    };
+
+    const drawBeadList = (list) => {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const bd of list) {
+        const [r, g, b] = bd.rgb;
+        const grad = ctx.createRadialGradient(bd.sx, bd.sy, 0, bd.sx, bd.sy, bd.r * 3.2);
+        grad.addColorStop(0, `rgba(255,255,255,${bd.alpha.toFixed(2)})`);
+        grad.addColorStop(0.35, `rgba(${r},${g},${b},${(bd.alpha * 0.85).toFixed(2)})`);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(bd.sx, bd.sy, bd.r * 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    const drawElectrons = (list, alphaScale) => {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+      for (const el of list) {
+        const [r, g, b] = el.rgb;
+        ctx.strokeStyle = `rgba(${r},${g},${b},${(0.55 * alphaScale).toFixed(2)})`;
+        ctx.lineWidth = Math.max(1, el.r * 0.9);
+        ctx.beginPath();
+        ctx.moveTo(el.tx, el.ty);
+        ctx.lineTo(el.sx, el.sy);
+        ctx.stroke();
+
+        ctx.fillStyle = `rgba(255,255,255,${(0.9 * alphaScale).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(el.sx, el.sy, el.r * 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    // ---- LAYER 3: Back half of all 8 nested 3D wheels + back atomic electrons (BEHIND star core) ----
+    drawSegmentList(backSegs, false);
+    drawBeadList(backBeads);
+    drawElectrons(backElec, 0.52);
+
+    // ---- LAYER 4: THE INCANDESCENT ATOMIC STAR CORE (z = 0) ----
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+
+    const pulse = 1 + Math.sin(starCore.time * 3.6) * 0.045 + starCore.corePulse * 0.16 + starCore.supernova * 0.34;
+    const coreR = maxR * 0.195 * pulse;
+
+    // Plasma temperature color mix (cyan/violet normal -> gold on copy hit -> crimson/amber on alert)
+    let innerCol = [125, 249, 255];
+    let midCol   = [  0, 212, 255];
+    let outerCol = [157,  78, 221];
+    if (starCore.copyFlare > 0.02) {
+      innerCol = mixRgb(innerCol, [255, 245, 190], starCore.copyFlare * 0.85);
+      midCol   = mixRgb(midCol,   [255, 200,  65], starCore.copyFlare * 0.85);
+    }
+    if (starCore.alertMix > 0.02) {
+      innerCol = mixRgb(innerCol, [255, 180,  90], starCore.alertMix * 0.85);
+      midCol   = mixRgb(midCol,   [255,  45,  85], starCore.alertMix * 0.92);
+      outerCol = mixRgb(outerCol, [200,  15,  55], starCore.alertMix * 0.92);
+    }
+
+    // 4a. Volumetric ambient glow illuminating the interior of the 8-wheel sphere
+    const ambR = maxR * (0.48 + starCore.supernova * 0.25);
+    const ambGrad = ctx.createRadialGradient(cx, cy, coreR * 0.15, cx, cy, ambR);
+    ambGrad.addColorStop(0, `rgba(${midCol[0]},${midCol[1]},${midCol[2]},${(0.32 + starCore.supernova * 0.35).toFixed(2)})`);
+    ambGrad.addColorStop(0.45, `rgba(${outerCol[0]},${outerCol[1]},${outerCol[2]},${(0.16 + starCore.supernova * 0.2).toFixed(2)})`);
+    ambGrad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = ambGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ambR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4b. Turbulent animated solar corona prominences / plasma filaments (2 counter-rotating harmonic layers)
+    for (let layer = 0; layer < 2; layer++) {
+      const lobes = layer === 0 ? 7 : 5;
+      const rot = starCore.time * (layer === 0 ? 0.72 : -0.95);
+      const col = layer === 0 ? midCol : outerCol;
+      const baseCr = coreR * (layer === 0 ? 1.18 : 1.38);
       ctx.beginPath();
-      ctx.arc(nx, ny, 9.5, 0, Math.PI * 2);
+      const STEPS = 48;
+      for (let s = 0; s <= STEPS; s++) {
+        const a = (s / STEPS) * Math.PI * 2;
+        const wave = Math.sin(a * lobes + rot * 2.1) * 0.18 + Math.cos(a * (lobes - 2) - rot * 1.7) * 0.12;
+        const rr = baseCr * (1 + wave * (1 + starCore.corePulse * 0.8 + starCore.supernova * 1.3));
+        const px = cx + Math.cos(a) * rr;
+        const py = cy + Math.sin(a) * rr;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      const cGrad = ctx.createRadialGradient(cx, cy, coreR * 0.2, cx, cy, baseCr * 1.35);
+      cGrad.addColorStop(0, `rgba(${innerCol[0]},${innerCol[1]},${innerCol[2]},${(0.55 + starCore.supernova * 0.35).toFixed(2)})`);
+      cGrad.addColorStop(0.55, `rgba(${col[0]},${col[1]},${col[2]},${(0.30 + starCore.corePulse * 0.25).toFixed(2)})`);
+      cGrad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = cGrad;
       ctx.fill();
+    }
+
+    // 4c. Blinding incandescent photosphere + white-hot singularity nucleus
+    const nucGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR * 1.25);
+    nucGrad.addColorStop(0.00, "rgba(255, 255, 255, 1)");
+    nucGrad.addColorStop(0.24, `rgba(${innerCol[0]},${innerCol[1]},${innerCol[2]},0.95)`);
+    nucGrad.addColorStop(0.52, `rgba(${midCol[0]},${midCol[1]},${midCol[2]},0.55)`);
+    nucGrad.addColorStop(0.80, `rgba(${outerCol[0]},${outerCol[1]},${outerCol[2]},0.18)`);
+    nucGrad.addColorStop(1.00, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = nucGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, coreR * 1.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4d. Crisp stellar diffraction cross-glint (intensifies on heartbeats, taps, & supernovas)
+    const glintLen = coreR * (1.25 + starCore.corePulse * 0.8 + starCore.supernova * 1.8);
+    const glintAlpha = Math.min(0.95, 0.28 + starCore.corePulse * 0.4 + starCore.supernova * 0.65);
+    for (let g = 0; g < 2; g++) {
+      const ang = g * Math.PI * 0.5 + starCore.time * 0.18;
+      const x1 = cx - Math.cos(ang) * glintLen, y1 = cy - Math.sin(ang) * glintLen;
+      const x2 = cx + Math.cos(ang) * glintLen, y2 = cy + Math.sin(ang) * glintLen;
+      const lg = ctx.createLinearGradient(x1, y1, x2, y2);
+      lg.addColorStop(0, "rgba(255,255,255,0)");
+      lg.addColorStop(0.5, `rgba(255,255,255,${glintAlpha.toFixed(2)})`);
+      lg.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.strokeStyle = lg;
+      ctx.lineWidth = 1.6 + starCore.supernova * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
       ctx.stroke();
+    }
 
-      // Inner core
-      ctx.fillStyle = ok ? "#f5fcff" : "#ff8fd0";
+    // 4e. Expanding 3D spherical supernova shockwave rings
+    for (const sw of starCore.shockwaves) {
+      const sr = sw.r * maxR;
+      const [r, g, b] = sw.rgb;
+      ctx.strokeStyle = `rgba(${r},${g},${b},${(sw.alpha * 0.9).toFixed(2)})`;
+      ctx.lineWidth = 2.4 * sw.alpha + 0.8;
       ctx.beginPath();
-      ctx.arc(nx, ny, 3.1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      const SW_SEGS = 44;
+      for (let s = 0; s <= SW_SEGS; s++) {
+        const a = (s / SW_SEGS) * Math.PI * 2;
+        const p3 = rot3D(Math.cos(a) * sr, Math.sin(a) * sr, 0, sw.tiltX, sw.tiltY, 0);
+        const sc = fov / (fov - p3[2]);
+        const sx = cx + p3[0] * sc, sy = cy + p3[1] * sc;
+        if (s === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+    }
 
-      // Label positioned cleanly outside ring
-      const lx = cx + Math.cos(ang) * (maxR + 25);
-      const ly = cy + Math.sin(ang) * (maxR + 18);
-      ctx.save();
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.font = "800 9.5px " + getComputedStyle(document.body).fontFamily;
-      ctx.fillStyle = "#f5fcff";
-      ctx.shadowColor = nodeColor;
-      ctx.shadowBlur = 5;
-      ctx.fillText(ag.label, lx, ly - 4);
-      ctx.font = "700 8.5px " + getComputedStyle(document.body).fontFamily;
-      ctx.fillStyle = nodeColor;
-      const ageTxt = ag.age_s >= 9000 ? "--" : (ag.age_s < 60 ? Math.round(ag.age_s) + "s" : Math.round(ag.age_s / 60) + "m");
-      ctx.fillText(ageTxt, lx, ly + 7);
-      ctx.restore();
-    });
+    // 4f. 3D radiating atomic plasma sparks
+    for (const sp of starCore.sparks) {
+      const p = sp.life / sp.maxLife;
+      const alpha = (1 - p) * (1 - p);
+      const px = sp.x * maxR, py = sp.y * maxR, pz = sp.z * maxR;
+      const sc = fov / (fov - pz);
+      const sx = cx + px * sc, sy = cy + py * sc;
+      const tx = cx + (px - sp.vx * maxR * 0.045) * sc;
+      const ty = cy + (py - sp.vy * maxR * 0.045) * sc;
+      const [r, g, b] = sp.rgb;
+      ctx.strokeStyle = `rgba(${r},${g},${b},${(alpha * 0.9).toFixed(2)})`;
+      ctx.lineWidth = Math.max(0.8, sp.size * (1 - p * 0.5) * sc);
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+    }
+    ctx.restore();
 
-    // Event-driven expanding shockwave rings around nodes that JUST ticked
+    // ---- LAYER 5: Front half of all 8 nested 3D wheels + front electrons (IN FRONT of star core) ----
+    drawElectrons(frontElec, 1.0);
+    drawSegmentList(frontSegs, true);
+    drawBeadList(frontBeads);
+
+    // ---- LAYER 6: Event-driven shockwaves, plasma beams, 8 outer agent nodes & unclipped labels ----
     for (let i = agentShockwaves.length - 1; i >= 0; i--) {
       const sw = agentShockwaves[i];
-      const elapsed = nowMs - sw.startMs;
+      const elapsed = now - sw.startMs;
       if (elapsed > sw.dur) { agentShockwaves.splice(i, 1); continue; }
       if (elapsed < 0) continue;
       const coord = nodeCoords[sw.idx];
       if (!coord) continue;
       const p = elapsed / sw.dur;
       ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       ctx.globalAlpha = (1 - p) * 0.92;
       ctx.strokeStyle = sw.color;
       ctx.lineWidth = 2.4 * (1 - p * 0.5);
-      ctx.shadowColor = sw.color;
-      ctx.shadowBlur = 16;
       ctx.beginPath();
-      ctx.arc(coord.nx, coord.ny, 10 + p * 26, 0, Math.PI * 2);
+      ctx.arc(coord.nx, coord.ny, 9 + p * 24, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Event-driven glowing data-packet beams shooting from ticking node into GOV hex-core
     for (let i = agentBeams.length - 1; i >= 0; i--) {
       const bm = agentBeams[i];
-      const elapsed = nowMs - bm.startMs;
+      const elapsed = now - bm.startMs;
       if (elapsed > bm.dur) { agentBeams.splice(i, 1); continue; }
       if (elapsed < 0) continue;
       const coord = nodeCoords[bm.idx];
@@ -2457,75 +2992,178 @@
       const p = elapsed / bm.dur;
       const headX = coord.nx + (cx - coord.nx) * p;
       const headY = coord.ny + (cy - coord.ny) * p;
-      const tailP = Math.max(0, p - 0.28);
+      const tailP = Math.max(0, p - 0.30);
       const tailX = coord.nx + (cx - coord.nx) * tailP;
       const tailY = coord.ny + (cy - coord.ny) * tailP;
 
       ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       const grad = ctx.createLinearGradient(tailX, tailY, headX, headY);
       grad.addColorStop(0, "transparent");
       grad.addColorStop(0.65, bm.color);
-      grad.addColorStop(1, "#f5fcff");
+      grad.addColorStop(1, "#ffffff");
       ctx.strokeStyle = grad;
-      ctx.lineWidth = 2.6;
-      ctx.shadowColor = bm.color;
-      ctx.shadowBlur = 14;
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
       ctx.moveTo(tailX, tailY);
       ctx.lineTo(headX, headY);
       ctx.stroke();
 
-      ctx.fillStyle = "#f5fcff";
+      ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       ctx.arc(headX, headY, 3.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    // Central Risk Governor Hex-Core (flares ONLY when a real data-packet beam arrives)
-    let coreFlareP = 0;
-    let coreFlareColor = "#00f6ff";
-    if (hexCoreFlare) {
-      const el = nowMs - hexCoreFlare.startMs;
-      if (el >= 0 && el < hexCoreFlare.dur) {
-        coreFlareP = Math.sin((el / hexCoreFlare.dur) * Math.PI);
-        coreFlareColor = hexCoreFlare.color || "#00f6ff";
-      } else if (el >= hexCoreFlare.dur) {
-        hexCoreFlare = null;
-      }
-    }
+    // Draw 8 outer agent nodes + strictly unclipped labels
+    const labelBounds = [];
+    agents.forEach((ag, i) => {
+      const coord = nodeCoords[i];
+      if (!coord) return;
+      const { nx, ny, ang } = coord;
+      const ok = ag.status === "OK" && ag.age_s < 1200;
+      const aging = ok && ag.age_s >= 300;
+      const wh = starCore.wheels[i];
+      const spec = STAR_WHEEL_SPECS[i];
+      const nodeColor = !ok ? "#ff1f8f" : (aging ? "#ffc83c" : spec.hex);
 
-    const hexR = 26 + coreFlareP * 3.5;
+      // Node glow + dot
+      ctx.save();
+      ctx.fillStyle = "rgba(4, 10, 26, 0.94)";
+      ctx.strokeStyle = nodeColor;
+      ctx.lineWidth = 1.9 + wh.flare * 1.1;
+      ctx.shadowColor = nodeColor;
+      ctx.shadowBlur = (ok ? 9 : 12) + wh.flare * 12;
+      ctx.beginPath();
+      ctx.arc(nx, ny, 8.2 + wh.flare * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = ok ? "#f5fcff" : "#ff8fd0";
+      ctx.beginPath();
+      ctx.arc(nx, ny, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Smart label placement that NEVER clips MONITOR (left) or LAB (right) at any phone width
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const lblFont = "800 9px " + HUD_FONT;
+      const ageFont = "700 8px " + HUD_FONT;
+      ctx.font = lblFont;
+      const lblW = ctx.measureText(ag.label).width;
+      const ageTxt = ag.age_s >= 9000 ? "--" : (ag.age_s < 60 ? Math.round(ag.age_s) + "s" : Math.round(ag.age_s / 60) + "m");
+      ctx.font = ageFont;
+      const ageW = ctx.measureText(ageTxt).width;
+      const halfW = Math.max(lblW, ageW) * 0.5;
+      const padX = 6;
+
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      let lx, lyLbl, lyAge;
+
+      if (Math.abs(cosA) > 0.85) {
+        // Left (MONITOR) & Right (LAB): place name cleanly ABOVE node and age cleanly BELOW node
+        lx = Math.max(halfW + padX, Math.min(w - halfW - padX, nx));
+        lyLbl = ny - 17;
+        lyAge = ny + 17;
+      } else if (sinA < -0.85) {
+        // Top (SCOUT)
+        lx = nx;
+        lyLbl = Math.max(10, ny - 23);
+        lyAge = lyLbl + 10;
+      } else if (sinA > 0.85) {
+        // Bottom (PLANNER)
+        lx = nx;
+        lyLbl = Math.min(h - 19, ny + 18);
+        lyAge = Math.min(h - 8, lyLbl + 10);
+      } else if (sinA < 0) {
+        // Top diagonals (REPORTER, VERIFIER): cleanly above-outward from dot
+        const rawX = nx + (cosA < 0 ? -12 : 12);
+        lx = Math.max(halfW + padX, Math.min(w - halfW - padX, rawX));
+        lyLbl = Math.max(10, ny - 23);
+        lyAge = lyLbl + 10;
+      } else {
+        // Bottom diagonals (EXECUTOR, COST): cleanly below-outward from dot (zero dot overlap)
+        const rawX = nx + (cosA < 0 ? -12 : 12);
+        lx = Math.max(halfW + padX, Math.min(w - halfW - padX, rawX));
+        lyLbl = Math.min(h - 19, ny + 18);
+        lyAge = Math.min(h - 8, lyLbl + 10);
+      }
+
+      ctx.font = lblFont;
+      ctx.fillStyle = "#f5fcff";
+      ctx.shadowColor = nodeColor;
+      ctx.shadowBlur = 5;
+      ctx.fillText(ag.label, lx, lyLbl);
+
+      ctx.font = ageFont;
+      ctx.fillStyle = nodeColor;
+      ctx.shadowBlur = 3;
+      ctx.fillText(ageTxt, lx, lyAge);
+      ctx.restore();
+
+      labelBounds.push({
+        label: ag.label,
+        left: +(lx - halfW).toFixed(1),
+        right: +(lx + halfW).toFixed(1),
+        top: +(Math.min(lyLbl, lyAge) - 5).toFixed(1),
+        bottom: +(Math.max(lyLbl, lyAge) + 5).toFixed(1),
+        canvasW: +w.toFixed(1),
+        canvasH: +h.toFixed(1),
+      });
+    });
+    starCore.lastLabelBounds = labelBounds;
+
+    // ---- LAYER 7: Crisp translucent floating GOV 8/8 micro-readout at center ----
+    const okCnt = agents.filter(a => a.status === "OK").length;
     ctx.save();
+    ctx.fillStyle = "rgba(3, 8, 22, 0.56)";
+    ctx.strokeStyle = killed
+      ? "rgba(255, 31, 143, 0.85)"
+      : `rgba(${rimRgb[0]},${rimRgb[1]},${rimRgb[2]},${(0.45 + starCore.corePulse * 0.45).toFixed(2)})`;
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 - Math.PI / 6;
-      const hx = cx + Math.cos(a) * hexR;
-      const hy = cy + Math.sin(a) * hexR;
-      if (i === 0) ctx.moveTo(hx, hy);
-      else ctx.lineTo(hx, hy);
-    }
-    ctx.closePath();
-    ctx.fillStyle = killed
-      ? "rgba(255, 31, 143, 0.35)"
-      : (coreFlareP > 0 ? "rgba(0, 255, 195, " + (0.22 + coreFlareP * 0.25).toFixed(2) + ")" : "rgba(0, 246, 255, 0.16)");
-    ctx.strokeStyle = killed ? "#ff1f8f" : (coreFlareP > 0.2 ? coreFlareColor : "#00f6ff");
-    ctx.lineWidth = 2.2 + coreFlareP * 1.4;
-    ctx.shadowColor = killed ? "#ff1f8f" : coreFlareColor;
-    ctx.shadowBlur = 14 + coreFlareP * 22;
+    ctx.arc(cx, cy, 18.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = "#f5fcff";
-    ctx.font = "900 9px " + getComputedStyle(document.body).fontFamily;
-    ctx.fillText(killed ? "KILLED" : "GOV", cx, cy - 5);
-    const okCnt = agents.filter(a => a.status === "OK").length;
-    ctx.fillStyle = killed ? "#ff4fd8" : "#00f6ff";
-    ctx.font = "800 10px " + getComputedStyle(document.body).fontFamily;
-    ctx.fillText(okCnt + "/8", cx, cy + 7);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "900 8px " + HUD_FONT;
+    ctx.fillText(killed ? "KILL" : "GOV", cx, cy - 4.5);
+    ctx.fillStyle = killed ? "#ff4fd8" : (starCore.alertMix > 0.5 ? "#ffc83c" : "#7df9ff");
+    ctx.font = "800 9.5px " + HUD_FONT;
+    ctx.fillText(okCnt + "/8", cx, cy + 5.5);
     ctx.restore();
+  }
+
+  // Interactive tap on the 3D Atomic Star-Core (keeps touch-action: pan-y intact)
+  $("radarCanvas").addEventListener("pointerdown", (e) => {
+    const c = $("radarCanvas");
+    const rect = c.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const cx = rect.width * 0.5;
+    const cy = rect.height * 0.5;
+    const maxR = Math.min(rect.width, rect.height) * 0.365;
+    if (Math.hypot(x - cx, y - cy) <= maxR * 0.78) {
+      haptic("confirm");
+      triggerStarSupernova([0, 246, 255], 1.0);
+    }
+  }, { passive: true });
+
+  // Pause 3D star-core rendering when scrolled off-screen to preserve mobile battery
+  if (typeof IntersectionObserver !== "undefined") {
+    const radarObs = new IntersectionObserver((entries) => {
+      for (const ent of entries) {
+        radarVisible = ent.isIntersecting;
+      }
+    }, { threshold: 0.02 });
+    radarObs.observe($("radarCanvas"));
   }
 
   // ==================== 5. DOM RENDERING FROM LIVE /api/state ====================
@@ -3075,6 +3713,7 @@
           agentShockwaves.push({ idx, startMs: nowMs, dur: 920, color: col });
           agentBeams.push({ idx, startMs: nowMs + 40, dur: 640, color: col });
           hexCoreFlare = { startMs: nowMs + 560, dur: 560, color: ok ? "#00ff9d" : "#ff1f8f" };
+          triggerWheelHeartbeat(idx, ok);
           newestTickAgent = ag;
         }
         prevAgentTs[ag.agent] = ag.ts;
@@ -3104,7 +3743,12 @@
           setLastEvent((passed ? "PASS SIGNAL: " : "BLOCK: ") + topSig.symbol, topSig.ts, passed ? "ev-emerald" : "ev-pink");
         }
         triggerExplosion(window.innerWidth * 0.35, window.innerHeight * 0.78, passed ? "#00ff9d" : "#ff1f8f", passed ? 1.3 : 0.75);
-        if (passed) triggerLaserSweep("#00ff9d");
+        if (passed) {
+          triggerLaserSweep("#00ff9d");
+          triggerStarSupernova([0, 255, 195], 1.15);
+        } else {
+          triggerStarBlockRipple();
+        }
       }
 
       // 4) Real Scan Cycle Completion -> Meme Panel Flare
@@ -3121,6 +3765,7 @@
         flarePanel("copyPanel", "flare-pink");
         setLastEvent("COPY HIT +" + dCopy, srvSec, "ev-pink");
         triggerExplosion(window.innerWidth * 0.75, window.innerHeight * 0.75, "#ff1f8f", 1.15);
+        triggerStarCopyFlare();
       }
 
       // 6) Real Position Open/Close -> Positions Panel Shockwave
@@ -3130,6 +3775,7 @@
         flarePanel("posPanel", opened ? "flare-emerald" : "flare-cyan");
         setLastEvent(opened ? "POSITION OPENED" : "POSITION CLOSED", srvSec, opened ? "ev-emerald" : "ev-cyan");
         triggerLaserSweep(opened ? "#00ff9d" : "#00f6ff");
+        triggerStarSupernova(opened ? [0, 255, 185] : [0, 246, 255], 1.2);
       }
 
       // 7) Real Payout Recorded -> Payout Panel Shockwave
@@ -3145,6 +3791,7 @@
         const anyTripped = (st.circuit_breakers || []).some(b => b.active);
         flarePanel("radarPanel", anyTripped ? "flare-pink" : "flare-emerald");
         setLastEvent(anyTripped ? "BREAKER TRIPPED" : "BREAKERS CLEARED", srvSec, anyTripped ? "ev-pink" : "ev-emerald");
+        if (anyTripped) triggerStarSupernova([255, 45, 95], 0.95);
       }
 
       liveState = st;
@@ -3334,7 +3981,7 @@
   function frame(t) {
     drawSynthwaveBg(t);
     drawEquityOscilloscope(t);
-    drawAgentRadar();
+    drawAgentRadar(t);
     drawFx();
     requestAnimationFrame(frame);
   }
