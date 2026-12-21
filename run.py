@@ -16,7 +16,7 @@ from typing import Any, Dict, List
 DESK_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(DESK_DIR))
 
-from db import DATA_DIR, DeskDB, load_settings
+from db import DATA_DIR, DeskDB, load_settings, opt_filter
 from feeds import (
     check_clock_drift_s,
     dexscreener_discover_solana_mints,
@@ -239,7 +239,7 @@ class TradingDeskDaemon:
 
         # 1. Scan Hyperliquid Perp Lane (dynamic top-N liquid universe) + update Monitor exits on latest closed bar
         scfg = self.settings["scout"]
-        universe = hl_perp_universe(by_coin, int(scfg.get("perp_universe_size", 18)), float(scfg.get("perp_min_24h_vol_usd", 20_000_000)),
+        universe = hl_perp_universe(by_coin, int(scfg.get("perp_universe_size", 30)), float(scfg.get("perp_min_24h_vol_usd", 5_000_000)),
                                      float(scfg.get("spot_perp_vol_24h_min", 5_000_000)))
         for p in self.monitor.active_positions.values():
             if p.get("lane") == "perp" and p["symbol"] not in universe:
@@ -277,7 +277,7 @@ class TradingDeskDaemon:
 
                 top5 = min(sum(px * sz for px, sz in book["asks"][:5]), sum(px * sz for px, sz in book["bids"][:5]))
                 depth_ratio = round(min(10.0, top5 / 1000.0), 3)
-                htf = hl_htf_trend(coin) if scfg.get("perp_htf_trend_filter", True) else None
+                htf = hl_htf_trend(coin) if opt_filter(self.settings, "perp_htf_trend_filter") else None
                 sig = self.scout.evaluate_bars(
                     symbol=coin, bars=bars, lane="perp",
                     spread_bp=book["spread_bp"], vol_24h_usd=meta["day_ntl_vlm"],
@@ -485,7 +485,7 @@ class TradingDeskDaemon:
         rc = ver_ev.get("rugcheck") or {}
         pair_addr = ver_ev.get("pool") or (((cand.get("dex_data") or {}).get("pairs") or [{}])[0].get("pairAddress"))
         conf = smart_wallets.check_confluence(self.db, self.settings, sym, mint, pair_address=pair_addr)
-        if not conf["passed"]:
+        if not conf["passed"] and opt_filter(self.settings, "use_meme_confluence_filter"):
             log.info(
                 "Meme confluence skip %s %s (%s): confluence_fail:buyers=%d<%d note=%s",
                 sym, trig_tag, mint[:8], conf["distinct_buyers"], conf["min_distinct_buyers"], conf["note"],

@@ -447,3 +447,29 @@ def get_total_swept_usd(conn: sqlite3.Connection, mode: Optional[str] = None) ->
         return float(row[0] or 0.0) if row else 0.0
     except sqlite3.OperationalError:
         return 0.0
+
+
+# Optional entry filters (post-10-spec). Each is OFF unless explicitly enabled in settings.yaml
+# under optional_entry_filters. Legacy scout keys (perp_htf_trend_filter, reject_late_breakouts) are honoured
+# only when the optional_entry_filters block does not define the toggle.
+OPTIONAL_ENTRY_FILTERS = (
+    "perp_htf_trend_filter", "reject_late_breakouts", "use_perp_min_breakout_bp", "use_perp_min_body_ratio",
+    "use_perp_min_close_strength", "use_perp_max_adverse_funding", "use_meme_max_insiders_filter",
+    "use_meme_max_top1_filter", "use_meme_buy_ratio_filter", "use_meme_pool_age_filter", "use_meme_vol_1h_filter",
+    "use_meme_max_chase_filter", "use_meme_confluence_filter", "use_meme_rebuy_cooldown",
+)
+# Core safety toggles default ON when omitted.
+CORE_DEFAULT_ON = ("use_rugcheck_no_danger", "use_token2022_extension_filter")
+
+
+def opt_filter(settings: Dict[str, Any], name: str) -> bool:
+    block = (settings or {}).get("optional_entry_filters")
+    if isinstance(block, dict) and name in block:
+        return bool(block[name])
+    if name in CORE_DEFAULT_ON:
+        return True
+    if name in ("perp_htf_trend_filter", "reject_late_breakouts") and not isinstance(block, dict):
+        legacy = ((settings or {}).get("scout") or {}).get(name)
+        if legacy is not None:
+            return bool(legacy)
+    return False

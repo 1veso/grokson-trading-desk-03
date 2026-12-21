@@ -7,7 +7,7 @@ import statistics
 import time
 from typing import Any, Dict, List, Optional
 
-from db import DeskDB, load_settings
+from db import DeskDB, load_settings, opt_filter
 
 
 class ScoutAgent:
@@ -110,7 +110,7 @@ class ScoutAgent:
             first_fail = f"wide_spread:{spread_bp:.2f}bp>{self.cfg['max_spread_bp']}bp"
         elif lane == "meme" and meme_liq_usd < float(self.cfg["meme_liq_min"]):
             first_fail = f"low_meme_liq:{meme_liq_usd:.0f}<{self.cfg['meme_liq_min']}"
-        elif lane == "meme" and meme_pool_age_min < float(self.cfg["meme_pool_age_min"]):
+        elif lane == "meme" and opt_filter(self.settings, "use_meme_pool_age_filter") and meme_pool_age_min < float(self.cfg["meme_pool_age_min"]):
             first_fail = f"young_pool:{meme_pool_age_min:.1f}m<{self.cfg['meme_pool_age_min']}m"
         elif ticket_kind == "BREAKOUT" and close_px <= breakout_high and not (two_way and close_px < breakdown_low):
             gap_bp = ((breakout_high - close_px) / breakout_high * 10000.0) if breakout_high > 0 else 0.0
@@ -121,22 +121,22 @@ class ScoutAgent:
                 first_fail = f"no_breakout:close={close_px:.6g}<=H20={breakout_high:.6g}(-{gap_bp:.1f}bp)"
         elif ticket_kind == "BREAKOUT" and rel_vol < float(self.cfg["rel_vol_min"]):
             first_fail = f"low_rel_vol:{rel_vol:.2f}x<{self.cfg['rel_vol_min']}x"
-        elif ticket_kind == "BREAKOUT" and bool(self.cfg.get("reject_late_breakouts", True)) and alert_tag == "LATE":
+        elif ticket_kind == "BREAKOUT" and opt_filter(self.settings, "reject_late_breakouts") and alert_tag == "LATE":
             first_fail = f"late_breakout:age={bar_age_s:.0f}s"
-        elif lane == "perp" and ticket_kind == "BREAKOUT" and self._breakout_margin_bp(side, close_px, breakout_high, breakdown_low) < float(self.cfg.get("perp_min_breakout_bp", 10.0)):
+        elif lane == "perp" and ticket_kind == "BREAKOUT" and opt_filter(self.settings, "use_perp_min_breakout_bp") and self._breakout_margin_bp(side, close_px, breakout_high, breakdown_low) < float(self.cfg.get("perp_min_breakout_bp", 10.0)):
             mbp = self._breakout_margin_bp(side, close_px, breakout_high, breakdown_low)
             first_fail = f"weak_breakout_margin:{mbp:.1f}bp<{float(self.cfg.get('perp_min_breakout_bp', 10.0)):.1f}bp"
-        elif lane == "perp" and ticket_kind == "BREAKOUT" and self._candle_close_strength(side, signal_bar) < float(self.cfg.get("perp_min_close_strength", 0.70)):
+        elif lane == "perp" and ticket_kind == "BREAKOUT" and opt_filter(self.settings, "use_perp_min_close_strength") and self._candle_close_strength(side, signal_bar) < float(self.cfg.get("perp_min_close_strength", 0.70)):
             cs = self._candle_close_strength(side, signal_bar)
             first_fail = f"weak_close_strength:{cs:.2f}<{float(self.cfg.get('perp_min_close_strength', 0.70)):.2f}"
-        elif lane == "perp" and ticket_kind == "BREAKOUT" and self._candle_body_ratio(signal_bar) < float(self.cfg.get("perp_min_body_ratio", 0.45)):
+        elif lane == "perp" and ticket_kind == "BREAKOUT" and opt_filter(self.settings, "use_perp_min_body_ratio") and self._candle_body_ratio(signal_bar) < float(self.cfg.get("perp_min_body_ratio", 0.45)):
             br = self._candle_body_ratio(signal_bar)
             first_fail = f"weak_candle_body:{br:.2f}<{float(self.cfg.get('perp_min_body_ratio', 0.45)):.2f}"
-        elif lane == "perp" and bool(self.cfg.get("perp_htf_trend_filter", True)) and not htf:
+        elif lane == "perp" and opt_filter(self.settings, "perp_htf_trend_filter") and not htf:
             first_fail = "htf_trend_unavailable"
-        elif lane == "perp" and bool(self.cfg.get("perp_htf_trend_filter", True)) and not self.htf_aligned(side, htf):
+        elif lane == "perp" and opt_filter(self.settings, "perp_htf_trend_filter") and not self.htf_aligned(side, htf):
             first_fail = (f"htf_counter_trend:{side} c1h={htf['close']:.6g} ema20={htf['ema20']:.6g} ema50={htf['ema50']:.6g}")
-        elif lane == "perp" and funding_rate_hourly is not None and self.funding_crowded(side, funding_rate_hourly):
+        elif lane == "perp" and opt_filter(self.settings, "use_perp_max_adverse_funding") and funding_rate_hourly is not None and self.funding_crowded(side, funding_rate_hourly):
             first_fail = f"crowded_funding:{side} {funding_rate_hourly*1e4:+.3f}bp/h>{float(self.cfg.get('perp_max_adverse_funding_bp', 1.5)):.2f}bp"
 
         passed = first_fail is None
@@ -220,11 +220,11 @@ class ScoutAgent:
             first_fail = f"stale_quote:{quote_age_s:.1f}s>{self.cfg['max_quote_age_s']}s"
         elif liq_usd < float(self.cfg["meme_liq_min"]):
             first_fail = f"low_meme_liq:{liq_usd:.0f}<{self.cfg['meme_liq_min']}"
-        elif vol_1h < min_vol_1h:
+        elif opt_filter(self.settings, "use_meme_vol_1h_filter") and vol_1h < min_vol_1h:
             first_fail = f"low_meme_vol_1h:{vol_1h:.0f}<{min_vol_1h:.0f}"
-        elif age_min < float(self.cfg["meme_pool_age_min"]):
+        elif opt_filter(self.settings, "use_meme_pool_age_filter") and age_min < float(self.cfg["meme_pool_age_min"]):
             first_fail = f"young_pool:{age_min:.1f}m<{self.cfg['meme_pool_age_min']}m"
-        elif chg_5m > max_chase_5m:
+        elif opt_filter(self.settings, "use_meme_max_chase_filter") and chg_5m > max_chase_5m:
             first_fail = f"max_5m_chase_exceeded:m5={chg_5m:.2f}%>{max_chase_5m:.1f}%"
         elif not is_multi_copy:
             if not (is_1m_fast or is_5m_breakout):
@@ -235,7 +235,7 @@ class ScoutAgent:
             elif rel_vol < (float(self.cfg.get("copy_signal_min_rel_vol", 0.8)) if is_single_copy else float(self.cfg["rel_vol_min"])):
                 req_rv = float(self.cfg.get("copy_signal_min_rel_vol", 0.8)) if is_single_copy else float(self.cfg["rel_vol_min"])
                 first_fail = f"low_rel_vol:{rel_vol:.2f}x<{req_rv}x"
-            elif txns_m5 and (buys_5m < 5 or (buys_5m / max(buys_5m + sells_5m, 1)) < float(self.cfg.get('meme_min_buy_ratio', 0.58))):
+            elif opt_filter(self.settings, "use_meme_buy_ratio_filter") and txns_m5 and (buys_5m < int(self.cfg.get("meme_min_buys_5m", 5)) or (buys_5m / max(buys_5m + sells_5m, 1)) < float(self.cfg.get('meme_min_buy_ratio', 0.58))):
                 first_fail = f"weak_buyer_flow:buys={buys_5m},sells={sells_5m}"
 
         passed = first_fail is None

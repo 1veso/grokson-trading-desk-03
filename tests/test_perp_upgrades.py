@@ -8,6 +8,8 @@ from agents.planner import PlannerAgent
 from agents.cost import CostGateAgent
 from agents.executor import ExecutorAgent, PaperVenueLedger
 st=load_settings(); assert st['mode']=='PAPER' and st['perp_leverage']==20
+for _k in ('perp_htf_trend_filter','reject_late_breakouts','use_perp_min_breakout_bp','use_perp_min_body_ratio','use_perp_min_close_strength','use_perp_max_adverse_funding'): st['optional_entry_filters'][_k]=True  # optional perp filters: enable explicitly to test them
+st['perp_exit'].update(breakeven_offset_r=0.0, trail_activation_r=2.0, early_trail_r=1.0, partial_fraction=0.5, runner_trail_r=1.0, tight_trail_r=999.0, disable_time_exit_when_trailing=False)  # legacy exit model; stepped trail covered in test_perp_stepped_trail.py
 tmp=tempfile.mkdtemp(); db=DeskDB(os.path.join(tmp,'t.db')); db.init_schema()
 assert 'desk.db' not in db.__dict__.get('path', '') or tmp in str(getattr(db,'path',tmp))
 gov=RiskGovernor(db,st); mon=MonitorAgent(db,gov,st); sc=ScoutAgent(db,st)
@@ -44,7 +46,7 @@ def openpos(pid,side,entry,stop,target,qty=10,lane='perp'):
         c.execute("""INSERT INTO positions (id,ticket_id,opened_at,lane,venue,symbol,group_name,side,entry_price,stop_price,target_price,r_unit,qty,notional_usd,risk_usd,risk_pct,max_bars,rule_hash,status,fees_usd,slippage_usd)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,12,'t','OPEN',0.3,0.1)""",(pid,pid,time.time(),lane,'hyperliquid',pid,'g',side,entry,stop,target,abs(entry-stop),qty,entry*qty,abs(entry-stop)*qty,0.001))
     mon.rebuild_state()
-st2=dict(st); st2['open_positions_max']=10; gov2=RiskGovernor(db,st2)
+st2=dict(st); st2['open_positions_max']=10; st2['max_same_side_perps']=2; gov2=RiskGovernor(db,st2)
 openpos('L1','LONG',100,99,102); openpos('L2','LONG',100,99,102)
 ok((gov2.can_open_symbol('L3','perp','LONG') or '').startswith('max_same_side_perps'),'3rd simultaneous LONG blocked: '+str(gov2.can_open_symbol('L3','perp','LONG')))
 ok(gov2.can_open_symbol('S1','perp','SHORT') is None,'SHORT still allowed with 2 LONGs open')

@@ -44,8 +44,8 @@ scout:
   perp_min_breakout_bp: 10.0
   perp_min_close_strength: 0.60
   perp_min_body_ratio: 0.45
-  reject_late_breakouts: true
   meme_min_buy_ratio: 0.58
+  meme_min_buys_5m: 5
   spot_perp_vol_24h_min: 5000000
   max_spread_bp: 12
   meme_liq_min: 40000
@@ -57,9 +57,8 @@ scout:
   meme_max_5m_chase_pct: 25.0
   meme_vol_1h_min: 3000
   copy_signal_min_rel_vol: 0.8
-  perp_htf_trend_filter: true
-  perp_universe_size: 18
-  perp_min_24h_vol_usd: 20000000
+  perp_universe_size: 30          # 10-spec baseline universe (was 18)
+  perp_min_24h_vol_usd: 5000000   # 10-spec baseline $5M floor (was $20M)
   perp_max_adverse_funding_bp: 1.5
   perp_atr_stop_mult: 1.5
   perp_stop_min_pct: 0.006
@@ -71,6 +70,34 @@ cost_gate:
   meme_exit_impact_pct: 2.0
   max_cost_share_of_reward: 0.20
   meme_max_cost_share_of_reward: 0.30
+
+# ---------------------------------------------------------------------------
+# OPTIONAL ENTRY FILTERS (added after the original 10-spec build).
+# All OFF = original 10-spec entry frequency. Re-enable ONE at a time to A/B test.
+# Thresholds stay where they were (scout / meme_tripwires / meme_confluence / root).
+# Hard stops, perp_exit trail, Risk Governor caps, Cost Gate, and core RugCheck
+# (mint/freeze revoked, not rugged, LP locked, top10, dev %) are NOT toggles here.
+# ---------------------------------------------------------------------------
+optional_entry_filters:
+  # --- Perps ---
+  perp_htf_trend_filter: false          # true: block perp breakouts against the 1h EMA20/EMA50 trend (fails closed if HTF fetch fails)
+  reject_late_breakouts: false          # true: block breakouts scanned >60s after bar close or whose prior bar already broke
+  use_perp_min_breakout_bp: false       # true: require close beyond channel by scout.perp_min_breakout_bp (10.0 bp)
+  use_perp_min_body_ratio: false        # true: require candle body/range >= scout.perp_min_body_ratio (0.45)
+  use_perp_min_close_strength: false    # true: require close in top/bottom of range >= scout.perp_min_close_strength (0.60)
+  use_perp_max_adverse_funding: false   # true: block when adverse funding > scout.perp_max_adverse_funding_bp (1.5 bp/h)
+  # --- Memes ---
+  use_meme_max_insiders_filter: false   # true: enforce meme_tripwires.max_insiders (1) + max_insider_supply_pct (15%) insider-network caps
+  use_meme_max_top1_filter: false       # true: enforce meme_tripwires.max_top1_pct (10%) single-holder cap
+  use_meme_buy_ratio_filter: false      # true: require scout.meme_min_buys_5m (5) and scout.meme_min_buy_ratio (0.58)
+  use_meme_pool_age_filter: false       # true: require pool age >= scout.meme_pool_age_min (60 min)
+  use_meme_vol_1h_filter: false         # true: require 1h volume >= scout.meme_vol_1h_min ($3,000)
+  use_meme_max_chase_filter: false      # true: block when 5m change > scout.meme_max_5m_chase_pct (25%)
+  use_meme_confluence_filter: false     # true: require meme_confluence.min_distinct_buyers (2) in window (check still runs & logs when false)
+  use_meme_rebuy_cooldown: false        # true: block re-buying a meme within meme_no_rebuy_after_exit_hours (24h) of exit
+  # --- Core safety (kept ON) ---
+  use_rugcheck_no_danger: true          # CORE: block any RugCheck "danger"-level risk (rug/honeypot class flags)
+  use_token2022_extension_filter: true  # CORE: block Token-2022 transfer hooks / permanent delegate / fee exts etc.
 
 reentry_cooldown_min: 60
 meme_no_rebuy_after_exit_hours: 24

@@ -81,6 +81,7 @@ class TestBugfixesAndLeverage(unittest.TestCase):
             pass
 
     def test_1_insider_supply_share_cap_and_fail_closed(self) -> None:
+        self.settings.setdefault("optional_entry_filters", {})["use_meme_max_insiders_filter"] = True  # optional filter: enable explicitly to test it
         # compute_insider_supply_pct math
         sup = 1_000_000_000_000_000.0  # 1e15 raw
         # Clean token with routine small clusters (6.5% total)

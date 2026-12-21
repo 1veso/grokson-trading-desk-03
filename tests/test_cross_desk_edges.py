@@ -142,6 +142,7 @@ class TestCrossDeskEdges(unittest.TestCase):
 
     # 2a. 24h Post-Exit Meme Lockout vs 60m Perp Cooldown
     def test_2a_meme_24h_lockout_and_perp_60m_cooldown(self) -> None:
+        self.settings.setdefault("optional_entry_filters", {})["use_meme_rebuy_cooldown"] = True  # optional filter: enable explicitly to test it
         now = time.time()
         mint_a = "MintLockoutAAA111111111111111111111111111111"
         mint_b = "MintLockoutBBB222222222222222222222222222222"
@@ -262,6 +263,8 @@ class TestCrossDeskEdges(unittest.TestCase):
 
     # 4. Hardened RugCheck Door
     def test_4_hardened_rugcheck_door(self) -> None:
+        self.settings["optional_entry_filters"]["use_meme_max_top1_filter"] = True  # optional filter: enable explicitly to test it
+        self.settings.setdefault("optional_entry_filters", {})["use_meme_max_insiders_filter"] = True  # optional filter: enable explicitly to test it
         ver = VerifierAgent(self.db, self.settings)
         mint = "MintRugHard111111111111111111111111111111111"
         dex = _mock_dex("HARD", mint)

@@ -210,6 +210,7 @@ class TestCopySignals(unittest.TestCase):
         self.assertTrue(res_skip["skipped"])
 
     def test_safety_gates_not_bypassed_by_copy_signal(self):
+        self.settings.setdefault("optional_entry_filters", {})["use_meme_max_chase_filter"] = True  # optional filter: enable explicitly to test it
         with tempfile.TemporaryDirectory() as td:
             db = DeskDB(Path(td) / "test.db")
             scout = ScoutAgent(db, self.settings)

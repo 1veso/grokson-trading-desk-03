@@ -5,7 +5,7 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Set
 
-from db import DeskDB, load_settings
+from db import DeskDB, load_settings, opt_filter
 from feeds import dexscreener_token, rugcheck_report, solana_get_mint_info
 
 ALLOWED_TOKEN_PROGRAMS = {
@@ -193,7 +193,21 @@ class VerifierAgent:
                     else:
                         checks.append({"check": "rugcheck_lp_locked", "ok": float(lp_pct) >= min_lp, "value": lp_pct, "min": min_lp})
 
-        failed = [c for c in checks if not c["ok"]]
+        # Optional (post-10-spec) entry checks are bypassed unless their toggle is ON; core safety checks always count.
+        optional_map = {
+            "rugcheck_insiders": "use_meme_max_insiders_filter",
+            "rugcheck_insider_networks": "use_meme_max_insiders_filter",
+            "rugcheck_top1_pct": "use_meme_max_top1_filter",
+            "pool_age_min": "use_meme_pool_age_filter",
+            "max_5m_chase_exceeded": "use_meme_max_chase_filter",
+            "rugcheck_no_danger": "use_rugcheck_no_danger",
+            "token2022_allowlist_extensions": "use_token2022_extension_filter",
+        }
+        for c in checks:
+            tog = optional_map.get(c["check"])
+            if tog and not opt_filter(self.settings, tog):
+                c["optional_disabled"] = True
+        failed = [c for c in checks if not c["ok"] and not c.get("optional_disabled")]
         if failed:
             return self._record("meme", clean_expected, "BLOCK", failed[0]["check"], {"mint": mint, "checks": checks, "rugcheck": rc})
         return self._record(

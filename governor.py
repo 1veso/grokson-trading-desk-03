@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from db import DeskDB, KILL_FILE, load_settings
+from db import DeskDB, KILL_FILE, load_settings, opt_filter
 
 SYMBOL_GROUPS = {
     "SOL": "SOLANA",
@@ -264,7 +264,7 @@ class RiskGovernor:
             pend_row = conn.execute("SELECT id FROM tickets WHERE symbol = ? AND status IN ('APPROVED','PENDING')", (symbol,)).fetchone()
             if pend_row:
                 return f"already_pending:{symbol}"
-            if lane == "meme":
+            if lane == "meme" and opt_filter(self.settings, "use_meme_rebuy_cooldown"):
                 lockout_h = float(self.settings.get("meme_no_rebuy_after_exit_hours", 24))
                 cutoff = now - (lockout_h * 3600.0)
                 if mint:
