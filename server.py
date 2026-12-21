@@ -9,7 +9,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import requests
 
@@ -81,6 +81,106 @@ def _normalize_fail_reason(reason: str) -> str:
         return "unknown"
     head = reason.split(":", 1)[0].strip()
     return head or reason[:32]
+
+
+def _format_signal_row(s: sqlite3.Row) -> Dict[str, Any]:
+    st = str(s["status"] or "NEAR_MISS").upper()
+    verdict = "PASS" if st == "PASS" else "BLOCK"
+    payload: Dict[str, Any] = {}
+    if "payload_json" in s.keys() and s["payload_json"]:
+        try:
+            raw_payload = json.loads(s["payload_json"])
+            if isinstance(raw_payload, dict):
+                payload = raw_payload
+        except Exception:
+            payload = {}
+    return {
+        "id": int(s["id"]),
+        "ts": float(s["ts"] or 0.0),
+        "lane": str(s["lane"] or ""),
+        "symbol": str(s["symbol"] or ""),
+        "mint": s["mint"] or "",
+        "close_price": float(s["close_price"] or 0.0),
+        "rel_vol": round(float(s["rel_vol"] or 0.0), 2),
+        "spread_bp": round(float(s["spread_bp"] or 0.0), 2),
+        "rank_score": round(float(s["rank_score"] or 0.0), 2),
+        "status": st,
+        "verdict": verdict,
+        "trigger_tag": payload.get("trigger_tag"),
+        "copy_tag": payload.get("copy_tag"),
+        "copy_signal_wallets": int(payload.get("copy_signal_wallets") or 0),
+        "reason": str(s["first_fail"] or ("ALL_GATES_PASSED" if verdict == "PASS" else "BLOCKED")),
+    }
+
+
+def query_signals(
+    limit: int = 100,
+    offset: int = 0,
+    verdict: str = "ALL",
+    lane: str = "ALL",
+    q: str = "",
+) -> Dict[str, Any]:
+    limit = max(1, min(500, int(limit)))
+    offset = max(0, int(offset))
+    verdict_up = str(verdict or "ALL").strip().upper()
+    if verdict_up not in ("ALL", "PASS", "BLOCK"):
+        verdict_up = "ALL"
+    lane_up = str(lane or "ALL").strip().upper()
+    if lane_up not in ("ALL", "PERP", "MEME"):
+        lane_up = "ALL"
+    q_clean = str(q or "").strip()
+
+    where_clauses: List[str] = []
+    params: List[Any] = []
+
+    if verdict_up == "PASS":
+        where_clauses.append("UPPER(COALESCE(status, '')) = 'PASS'")
+    elif verdict_up == "BLOCK":
+        where_clauses.append("UPPER(COALESCE(status, '')) != 'PASS'")
+
+    if lane_up == "PERP":
+        where_clauses.append("LOWER(COALESCE(lane, '')) = 'perp'")
+    elif lane_up == "MEME":
+        where_clauses.append("LOWER(COALESCE(lane, '')) = 'meme'")
+
+    if q_clean:
+        like = f"%{q_clean.lower()}%"
+        where_clauses.append(
+            "("
+            "LOWER(COALESCE(symbol, '')) LIKE ? OR "
+            "LOWER(COALESCE(mint, '')) LIKE ? OR "
+            "LOWER(COALESCE(first_fail, '')) LIKE ? OR "
+            "LOWER(CASE WHEN UPPER(COALESCE(status, '')) = 'PASS' THEN 'all_gates_passed' ELSE 'blocked' END) LIKE ?"
+            ")"
+        )
+        params.extend([like, like, like, like])
+
+    where_sql = (" WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+
+    with _ro_connect() as conn:
+        total_all = int(conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0])
+        total_filtered = int(
+            conn.execute(f"SELECT COUNT(*) FROM signals{where_sql}", params).fetchone()[0]
+        )
+        rows = conn.execute(
+            f"""
+            SELECT id, ts, lane, symbol, mint, close_price, rel_vol, spread_bp, rank_score, status, first_fail, payload_json
+            FROM signals{where_sql}
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?
+            """,
+            [*params, limit, offset],
+        ).fetchall()
+
+    signals = [_format_signal_row(r) for r in rows]
+    return {
+        "total_all": total_all,
+        "total_filtered": total_filtered,
+        "offset": offset,
+        "limit": limit,
+        "has_more": (offset + len(signals)) < total_filtered,
+        "signals": signals,
+    }
 
 
 def _meme_ab_summary() -> Dict[str, Any]:
@@ -430,28 +530,9 @@ def build_live_state() -> Dict[str, Any]:
                 "detail": "No heartbeat",
             })
 
-    # Recent signals
-    recent_signals: List[Dict[str, Any]] = []
-    for s in sig_rows:
-        st = str(s["status"] or "NEAR_MISS").upper()
-        verdict = "PASS" if st == "PASS" else "BLOCK"
-        recent_signals.append({
-            "id": int(s["id"]),
-            "ts": float(s["ts"] or 0.0),
-            "lane": str(s["lane"] or ""),
-            "symbol": str(s["symbol"] or ""),
-            "mint": s["mint"] or "",
-            "close_price": float(s["close_price"] or 0.0),
-            "rel_vol": round(float(s["rel_vol"] or 0.0), 2),
-            "spread_bp": round(float(s["spread_bp"] or 0.0), 2),
-            "rank_score": round(float(s["rank_score"] or 0.0), 2),
-            "status": st,
-            "verdict": verdict,
-            "trigger_tag": (json.loads(s["payload_json"]).get("trigger_tag") if "payload_json" in s.keys() and s["payload_json"] else None),
-            "copy_tag": (json.loads(s["payload_json"]).get("copy_tag") if "payload_json" in s.keys() and s["payload_json"] else None),
-            "copy_signal_wallets": int((json.loads(s["payload_json"]).get("copy_signal_wallets") or 0) if "payload_json" in s.keys() and s["payload_json"] else 0),
-            "reason": str(s["first_fail"] or ("ALL_GATES_PASSED" if verdict == "PASS" else "BLOCKED")),
-        })
+    # Recent signals (latest 25 for fast 2s delta detection)
+    recent_signals: List[Dict[str, Any]] = [_format_signal_row(s) for s in sig_rows]
+    latest_signal_id = int(recent_signals[0]["id"]) if recent_signals else 0
 
     # Block reason rollups
     reason_counts: Dict[str, int] = {}
@@ -486,6 +567,9 @@ def build_live_state() -> Dict[str, Any]:
 
     return {
         "ts": now,
+        "server_ts_ms": int(round(now * 1000)),
+        "signals_total": sig_count,
+        "latest_signal_id": latest_signal_id,
         "mode": mode,
         "go_live_guard": go_live_guard,
         "payout": payout_state,
@@ -626,6 +710,11 @@ class DeskHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
+
         if parsed.path in ("/", "/index.html"):
             if STATIC_INDEX.exists():
                 html = STATIC_INDEX.read_bytes()
@@ -644,6 +733,25 @@ class DeskHandler(BaseHTTPRequestHandler):
                 self._send_json(build_live_state(), 200)
             except Exception as exc:
                 self._send_json({"error": "state_error", "detail": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/signals":
+            try:
+                qs = parse_qs(parsed.query)
+                def _int_param(name: str, default: int) -> int:
+                    raw = (qs.get(name) or [str(default)])[0]
+                    try:
+                        return int(raw)
+                    except (TypeError, ValueError):
+                        return default
+                limit = _int_param("limit", 100)
+                offset = _int_param("offset", 0)
+                verdict = (qs.get("verdict") or ["ALL"])[0]
+                lane = (qs.get("lane") or ["ALL"])[0]
+                q = (qs.get("q") or [""])[0]
+                self._send_json(query_signals(limit=limit, offset=offset, verdict=verdict, lane=lane, q=q), 200)
+            except Exception as exc:
+                self._send_json({"error": "signals_error", "detail": str(exc)}, 500)
             return
 
         if parsed.path == "/api/status":

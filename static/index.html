@@ -1128,6 +1128,347 @@
     padding-top: 4px;
   }
 
+
+  /* ==================== TAPE TOOLBAR, FULL SCROLL & EVENT FX ==================== */
+  .tape-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px;
+    border-bottom: 1px solid rgba(0, 246, 255, 0.22);
+    background: rgba(4, 10, 26, 0.78);
+  }
+  .tape-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .tape-pill {
+    position: relative;
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    padding: 4px 8px;
+    border: 1px solid rgba(0, 246, 255, 0.34);
+    background: rgba(0, 246, 255, 0.06);
+    color: var(--cyan-soft);
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.22s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.28s ease, border-color 0.24s ease, background 0.24s ease, color 0.24s ease;
+  }
+  .tape-pill:hover {
+    border-color: var(--cyan);
+    background: rgba(0, 246, 255, 0.16);
+    color: var(--white-neon);
+  }
+  .tape-pill.active {
+    border-color: var(--cyan);
+    background: rgba(0, 246, 255, 0.26);
+    color: var(--white-neon);
+    box-shadow: 0 0 12px rgba(0, 246, 255, 0.45), inset 0 0 8px rgba(0, 246, 255, 0.25);
+    text-shadow: 0 0 6px var(--cyan);
+  }
+  .tape-pill.pill-pink.active {
+    border-color: var(--pink);
+    background: rgba(255, 31, 143, 0.26);
+    box-shadow: 0 0 12px rgba(255, 31, 143, 0.5), inset 0 0 8px rgba(255, 31, 143, 0.25);
+    text-shadow: 0 0 6px var(--pink);
+  }
+  .tape-pill.pill-emerald.active {
+    border-color: #00ff9d;
+    background: rgba(0, 255, 157, 0.22);
+    color: #e6fff5;
+    box-shadow: 0 0 12px rgba(0, 255, 157, 0.48), inset 0 0 8px rgba(0, 255, 157, 0.22);
+    text-shadow: 0 0 6px #00ff9d;
+  }
+  .tape-search-wrap {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 1 1 170px;
+    max-width: 260px;
+    min-width: 0;
+  }
+  .tape-search {
+    width: 100%;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 4px 8px;
+    background: rgba(3, 8, 22, 0.92);
+    border: 1px solid rgba(0, 246, 255, 0.36);
+    color: var(--white-neon);
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .tape-search::placeholder { color: rgba(126, 184, 214, 0.65); }
+  .tape-search:focus {
+    border-color: var(--cyan);
+    box-shadow: 0 0 10px rgba(0, 246, 255, 0.42);
+  }
+  .tape-left-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-right: 1px solid rgba(0, 246, 255, 0.2);
+  }
+  .tape-table-wrap {
+    max-height: 440px;
+    min-height: 180px;
+    overflow-y: auto;
+    overflow-x: auto;
+    padding: 0 8px 4px 10px;
+    border-right: none;
+    scroll-behavior: auto;
+  }
+  .sig-table th {
+    z-index: 3;
+    box-shadow: 0 1px 0 rgba(0, 246, 255, 0.25);
+  }
+  .tape-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px;
+    border-top: 1px solid rgba(0, 246, 255, 0.18);
+    background: rgba(4, 9, 24, 0.88);
+  }
+  .tape-count-lbl {
+    font-size: 9.5px;
+    letter-spacing: 0.9px;
+    color: var(--cyan-soft);
+    font-weight: 700;
+  }
+  .tape-footer-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tape-btn {
+    position: relative;
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    padding: 4px 9px;
+    border: 1px solid rgba(0, 246, 255, 0.45);
+    background: rgba(0, 246, 255, 0.12);
+    color: var(--white-neon);
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.22s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.28s ease, border-color 0.24s ease, background 0.24s ease;
+  }
+  .tape-btn:hover:not(:disabled) {
+    background: rgba(0, 246, 255, 0.26);
+    box-shadow: 0 0 12px rgba(0, 246, 255, 0.5);
+  }
+  .tape-btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+
+  /* Real-time event-driven row sweeps */
+  .sig-table tr.new-row-pass {
+    animation: rowSweepPass 1.4s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .sig-table tr.new-row-block {
+    animation: rowSweepBlock 1.4s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @keyframes rowSweepPass {
+    0% { background: linear-gradient(90deg, rgba(0, 255, 157, 0.45), rgba(0, 246, 255, 0.28) 55%, transparent); }
+    100% { background: transparent; }
+  }
+  @keyframes rowSweepBlock {
+    0% { background: linear-gradient(90deg, rgba(255, 31, 143, 0.42), rgba(255, 79, 216, 0.18) 55%, transparent); }
+    100% { background: transparent; }
+  }
+
+  /* Live Sync Latency Pill */
+  .sync-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 7px;
+    border: 1px solid rgba(0, 246, 255, 0.32);
+    background: rgba(0, 246, 255, 0.08);
+    color: var(--cyan-soft);
+    font-size: 9px;
+    letter-spacing: 0.9px;
+    transition: border-color 0.35s ease, box-shadow 0.35s ease, color 0.35s ease, background 0.35s ease;
+  }
+  .sync-pill .sync-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 6px var(--cyan);
+  }
+  .sync-pill.sync-flash {
+    border-color: #00ff9d;
+    background: rgba(0, 255, 157, 0.2);
+    color: var(--white-neon);
+    box-shadow: 0 0 12px rgba(0, 255, 157, 0.55);
+  }
+  .sync-pill.sync-flash .sync-dot {
+    background: #00ff9d;
+    box-shadow: 0 0 10px #00ff9d;
+  }
+
+  /* Real-Time Event Telemetry Pulse Ticker (inside radar panel) */
+  .event-ticker {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 10px;
+    border-top: 1px solid rgba(0, 246, 255, 0.18);
+    background: rgba(3, 9, 24, 0.85);
+    font-size: 9px;
+    letter-spacing: 0.9px;
+    min-width: 0;
+  }
+  .event-ticker-lbl {
+    color: var(--text-muted);
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .event-ticker-val {
+    color: var(--cyan);
+    font-family: var(--font-display);
+    font-weight: 800;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    transition: color 0.3s ease, text-shadow 0.3s ease;
+  }
+  .event-ticker-val.ev-pink { color: var(--pink-soft); text-shadow: 0 0 8px var(--pink); }
+  .event-ticker-val.ev-emerald { color: #00ff9d; text-shadow: 0 0 8px #00ff9d; }
+  .event-ticker-val.ev-cyan { color: var(--cyan); text-shadow: 0 0 8px var(--cyan); }
+
+  /* Event-Driven Panel Shockwave Flares (GPU-composited) */
+  .hud-panel {
+    position: relative;
+    transition: border-color 0.45s ease, box-shadow 0.45s ease;
+  }
+  .hud-panel::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(-110%);
+    background: linear-gradient(105deg, transparent 20%, rgba(0, 246, 255, 0.26) 48%, rgba(245, 252, 255, 0.36) 52%, transparent 78%);
+    z-index: 4;
+  }
+  .hud-panel.flare-pink::after {
+    background: linear-gradient(105deg, transparent 20%, rgba(255, 31, 143, 0.28) 48%, rgba(255, 190, 235, 0.36) 52%, transparent 78%);
+  }
+  .hud-panel.flare-emerald::after {
+    background: linear-gradient(105deg, transparent 20%, rgba(0, 255, 157, 0.28) 48%, rgba(220, 255, 240, 0.36) 52%, transparent 78%);
+  }
+  .hud-panel.flare-cyan {
+    border-color: var(--cyan) !important;
+    box-shadow: 0 0 24px rgba(0, 246, 255, 0.55), inset 0 0 18px rgba(0, 246, 255, 0.16) !important;
+  }
+  .hud-panel.flare-pink {
+    border-color: var(--pink) !important;
+    box-shadow: 0 0 24px rgba(255, 31, 143, 0.58), inset 0 0 18px rgba(255, 31, 143, 0.18) !important;
+  }
+  .hud-panel.flare-emerald {
+    border-color: #00ff9d !important;
+    box-shadow: 0 0 24px rgba(0, 255, 157, 0.55), inset 0 0 18px rgba(0, 255, 157, 0.16) !important;
+  }
+  .hud-panel.flare-cyan::after,
+  .hud-panel.flare-pink::after,
+  .hud-panel.flare-emerald::after {
+    animation: panelScanSweep 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  @keyframes panelScanSweep {
+    0% { opacity: 0.95; transform: translateX(-105%); }
+    100% { opacity: 0; transform: translateX(115%); }
+  }
+
+  /* Tactile Glowing Buttons + Ripple + Spring Press */
+  .hud-btn, .ops-btn, .tape-pill, .tape-btn {
+    position: relative;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.22s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.85s ease-out, border-color 0.85s ease-out, background 0.25s ease;
+  }
+  .hud-btn:active:not(:disabled),
+  .ops-btn:active:not(:disabled),
+  .tape-pill:active:not(:disabled),
+  .tape-btn:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+  .touched-glow {
+    border-color: var(--white-neon) !important;
+    box-shadow: 0 0 18px rgba(0, 246, 255, 0.85), 0 0 34px rgba(0, 246, 255, 0.42), inset 0 0 14px rgba(245, 252, 255, 0.32) !important;
+    transition: transform 0.22s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.08s ease-in, border-color 0.08s ease-in !important;
+  }
+  .btn-kill.touched-glow,
+  .ops-btn-danger.touched-glow,
+  .pill-pink.touched-glow {
+    border-color: #ffd6ee !important;
+    box-shadow: 0 0 20px rgba(255, 31, 143, 0.92), 0 0 38px rgba(255, 31, 143, 0.45), inset 0 0 14px rgba(255, 214, 238, 0.35) !important;
+  }
+  .ops-btn-live.touched-glow,
+  .pill-emerald.touched-glow {
+    border-color: #d6ffef !important;
+    box-shadow: 0 0 20px rgba(0, 255, 157, 0.9), 0 0 36px rgba(0, 255, 157, 0.42), inset 0 0 14px rgba(214, 255, 239, 0.34) !important;
+  }
+  .touch-ripple {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    transform: translate(-50%, -50%) scale(0);
+    background: radial-gradient(circle, rgba(245, 252, 255, 0.85) 0%, rgba(0, 246, 255, 0.45) 45%, transparent 72%);
+    animation: touchRippleAnim 0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    z-index: 5;
+  }
+  .touch-ripple.pink {
+    background: radial-gradient(circle, rgba(255, 230, 246, 0.85) 0%, rgba(255, 31, 143, 0.5) 45%, transparent 72%);
+  }
+  .touch-ripple.emerald {
+    background: radial-gradient(circle, rgba(230, 255, 245, 0.85) 0%, rgba(0, 255, 157, 0.5) 45%, transparent 72%);
+  }
+  @keyframes touchRippleAnim {
+    0% { opacity: 0.9; transform: translate(-50%, -50%) scale(0.15); }
+    100% { opacity: 0; transform: translate(-50%, -50%) scale(2.8); }
+  }
+
+  /* KPI Value Change Micro-Animation */
+  .kpi-pop {
+    display: inline-block;
+    animation: kpiPopAnim 0.48s cubic-bezier(0.22, 1.4, 0.36, 1);
+  }
+  @keyframes kpiPopAnim {
+    0% { transform: scale(1); }
+    35% { transform: scale(1.06); text-shadow: 0 0 18px var(--cyan), 0 0 6px var(--white-neon); }
+    100% { transform: scale(1); }
+  }
+  .kpi-pop-neg {
+    display: inline-block;
+    animation: kpiPopNegAnim 0.48s cubic-bezier(0.22, 1.4, 0.36, 1);
+  }
+  @keyframes kpiPopNegAnim {
+    0% { transform: scale(1); }
+    35% { transform: scale(1.06); text-shadow: 0 0 18px var(--pink), 0 0 6px var(--white-neon); }
+    100% { transform: scale(1); }
+  }
+
   /* ==================== MOBILE / NARROW RESPONSIVE ==================== */
   @media (max-width: 900px) {
     html, body { height: auto; min-height: 100%; overflow-x: hidden; overflow-y: auto; max-width: 100%; touch-action: pan-y; overscroll-behavior-x: none; }
@@ -1146,7 +1487,10 @@
     .radar-panel { flex: none; }
     .radar-wrap { flex: none; width: 100%; max-width: 340px; aspect-ratio: 1 / 1; height: auto; margin: 0 auto; }
     .meme-panel { flex: none; }
-    .tape-panel, .copy-panel { min-height: 260px; max-height: 460px; }
+    .tape-panel { min-height: 320px; max-height: none; }
+    .copy-panel { min-height: 240px; max-height: 460px; }
+    .tape-left-col { border-right: none; border-bottom: 1px solid rgba(0, 246, 255, 0.18); }
+    .tape-search-wrap { flex: 1 1 100%; max-width: 100%; }
     .tape-body { grid-template-columns: 1fr; }
     .tape-table-wrap, .copy-body { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
     .sig-table { min-width: 100%; }
@@ -1223,10 +1567,10 @@
   <main class="main-grid">
     <!-- LEFT COLUMN: OSCILLOSCOPE + ACTIVE POSITIONS -->
     <section class="col-stack">
-      <div class="hud-panel eq-panel">
+      <div id="eqPanel" class="hud-panel eq-panel">
         <div class="panel-hdr">
           <div class="panel-title"><span class="dot"></span>LIVE EQUITY OSCILLOSCOPE</div>
-          <div id="eqMeta" class="panel-meta">MTM STREAM // 2S POLL</div>
+          <div id="eqSyncPill" class="sync-pill"><span class="sync-dot"></span><span id="eqMeta">SYNC --ms · --:--:-- CET</span></div>
         </div>
         <div class="eq-canvas-wrap">
           <canvas id="eqCanvas"></canvas>
@@ -1234,7 +1578,7 @@
         </div>
       </div>
 
-      <div class="hud-panel pos-panel">
+      <div id="posPanel" class="hud-panel pos-panel">
         <div class="panel-hdr">
           <div class="panel-title"><span class="dot pink"></span>ACTIVE POSITIONS // TACTICAL LOCK-ON</div>
           <div id="posMeta" class="panel-meta">0 / 3 SLOTS ARMED</div>
@@ -1245,7 +1589,7 @@
 
     <!-- RIGHT COLUMN: 8-AGENT NEURAL RADAR + SOLANA 20s MEME TELEMETRY -->
     <section class="col-stack">
-      <div class="hud-panel radar-panel">
+      <div id="radarPanel" class="hud-panel radar-panel">
         <div class="panel-hdr">
           <div class="panel-title"><span class="dot"></span>8-AGENT NEURAL RADAR // HEX-CORE</div>
           <div id="radarMeta" class="panel-meta">8/8 HEARTBEATS</div>
@@ -1253,10 +1597,14 @@
         <div class="radar-wrap">
           <canvas id="radarCanvas"></canvas>
         </div>
+        <div class="event-ticker">
+          <span class="event-ticker-lbl">LAST EVENT</span>
+          <span id="eventTickerVal" class="event-ticker-val ev-cyan">AWAITING TELEMETRY SYNC...</span>
+        </div>
         <div id="breakersStrip" class="breakers-strip"></div>
       </div>
 
-      <div class="hud-panel pink-accent meme-panel">
+      <div id="memePanel" class="hud-panel pink-accent meme-panel">
         <div class="panel-hdr">
           <div class="panel-title"><span class="dot pink"></span>SOLANA 20S MEME TRIPWIRE &amp; DISCOVERY</div>
           <div id="heliusMeta" class="panel-meta">HELIUS RPC: ONLINE</div>
@@ -1309,27 +1657,48 @@
 
   <!-- ROW 3: LIVE SIGNAL & GATE TAPE + COPY SIGNALS -->
   <div class="bottom-grid">
-    <section class="hud-panel tape-panel">
+    <section id="tapePanel" class="hud-panel tape-panel">
       <div class="panel-hdr">
         <div class="panel-title"><span class="dot"></span>LIVE SIGNAL &amp; GATE TAPE</div>
-        <div id="tapeMeta" class="panel-meta">0 SIGNALS LOGGED</div>
+        <div id="tapeMeta" class="panel-meta">SHOWING 0 OF 0 LOGGED</div>
+      </div>
+      <div class="tape-toolbar">
+        <div class="tape-pills" role="group" aria-label="Signal filters">
+          <button type="button" class="tape-pill active" data-filter-type="reset" data-filter-val="ALL">ALL</button>
+          <button type="button" class="tape-pill pill-emerald" data-filter-type="verdict" data-filter-val="PASS">PASS</button>
+          <button type="button" class="tape-pill pill-pink" data-filter-type="verdict" data-filter-val="BLOCK">BLOCK</button>
+          <button type="button" class="tape-pill" data-filter-type="lane" data-filter-val="PERP">PERP</button>
+          <button type="button" class="tape-pill pill-pink" data-filter-type="lane" data-filter-val="MEME">MEME</button>
+        </div>
+        <div class="tape-search-wrap">
+          <input id="sigSearchInput" class="tape-search" type="search" placeholder="Filter token or gate..." autocomplete="off" />
+        </div>
       </div>
       <div class="tape-body">
-        <div class="tape-table-wrap">
-          <table class="sig-table">
-            <thead>
-              <tr>
-                <th>TIME (CET)</th>
-                <th>LANE</th>
-                <th>SYMBOL</th>
-                <th>PRICE</th>
-                <th>REL VOL</th>
-                <th>VERDICT</th>
-                <th>FIRST-FAIL / GATE REASON</th>
-              </tr>
-            </thead>
-            <tbody id="sigTbody"></tbody>
-          </table>
+        <div class="tape-left-col">
+          <div id="tapeTableWrap" class="tape-table-wrap">
+            <table class="sig-table">
+              <thead>
+                <tr>
+                  <th>TIME (CET)</th>
+                  <th>LANE</th>
+                  <th>SYMBOL</th>
+                  <th>PRICE</th>
+                  <th>REL VOL</th>
+                  <th>VERDICT</th>
+                  <th>FIRST-FAIL / GATE REASON</th>
+                </tr>
+              </thead>
+              <tbody id="sigTbody"></tbody>
+            </table>
+          </div>
+          <div class="tape-footer">
+            <span id="tapeCountLbl" class="tape-count-lbl">SHOWING 0 OF 0</span>
+            <div class="tape-footer-btns">
+              <button id="btnSigLoadMore" type="button" class="tape-btn" disabled>LOAD MORE</button>
+              <button id="btnSigLoadAll" type="button" class="tape-btn" disabled>LOAD ALL</button>
+            </div>
+          </div>
         </div>
         <div class="reasons-box">
           <div class="reasons-title">TOP GATE BLOCK REASONS</div>
@@ -1338,7 +1707,7 @@
       </div>
     </section>
 
-    <section class="hud-panel pink-accent copy-panel">
+    <section id="copyPanel" class="hud-panel pink-accent copy-panel">
       <div class="panel-hdr">
         <div class="panel-title"><span class="dot pink"></span>COPY SIGNALS // SMART WALLET FEED</div>
         <div id="copyMeta" class="panel-meta">0 WALLETS | POLL -- | KOL -- | 0 DET</div>
@@ -1445,9 +1814,115 @@
   let lastSignalId = 0;
   let lastCycleCount = -1;
   let lastUnrealized = null;
+  let lastEquityVal = null;
+  let lastPosCount = null;
+  let lastCopyDetections = null;
+  let lastPayoutCount = null;
+  let lastBreakerSig = null;
   let liveEqTicks = []; // rolling live MTM ticks
   let killArmTimer = null;
   let killArmed = false;
+
+  // Purely event-driven radar & oscilloscope animation state (ZERO random/fake pulses)
+  const prevAgentTs = {};
+  const agentShockwaves = []; // { idx, startMs, dur, color }
+  const agentBeams = [];      // { idx, startMs, dur, color }
+  let hexCoreFlare = null;    // { startMs, dur, color }
+  let eqDeltaFlare = null;    // { dir: 1|-1, startMs, dur }
+  const prevKpiVals = {};
+
+  // Full scrollable Signal & Gate Tape state (/api/signals)
+  const tapeState = {
+    verdict: "ALL",
+    lane: "ALL",
+    q: "",
+    limit: 100,
+    totalAll: 0,
+    totalFiltered: 0,
+    hasMore: false,
+    loading: false,
+    initialized: false,
+    newestId: 0,
+    signals: [],
+    idSet: new Set(),
+  };
+
+  // ==================== HAPTICS, GLOWING TOUCH & MICRO-ANIMATIONS ====================
+  function haptic(kind = "tap") {
+    if (!navigator || typeof navigator.vibrate !== "function") return;
+    try {
+      if (kind === "confirm") navigator.vibrate([15, 28, 18]);
+      else if (kind === "alert") navigator.vibrate([35, 35, 45]);
+      else navigator.vibrate(12);
+    } catch (_) {}
+  }
+
+  function applyTactileGlow(el, clientX, clientY) {
+    if (!el || el.disabled) return;
+    const rect = el.getBoundingClientRect();
+    const rx = (typeof clientX === "number" && clientX > 0) ? (clientX - rect.left) : rect.width / 2;
+    const ry = (typeof clientY === "number" && clientY > 0) ? (clientY - rect.top) : rect.height / 2;
+    const size = Math.max(rect.width, rect.height) * 0.9;
+    const rip = document.createElement("span");
+    const isPink = el.classList.contains("btn-kill") || el.classList.contains("ops-btn-danger") || el.classList.contains("pill-pink");
+    const isEmerald = el.classList.contains("ops-btn-live") || el.classList.contains("pill-emerald");
+    rip.className = "touch-ripple" + (isPink ? " pink" : (isEmerald ? " emerald" : ""));
+    rip.style.width = size + "px";
+    rip.style.height = size + "px";
+    rip.style.left = rx + "px";
+    rip.style.top = ry + "px";
+    el.appendChild(rip);
+    setTimeout(() => { rip.remove(); }, 580);
+
+    el.classList.remove("touched-glow");
+    void el.offsetWidth;
+    el.classList.add("touched-glow");
+    clearTimeout(el._glowTimer);
+    el._glowTimer = setTimeout(() => {
+      el.classList.remove("touched-glow");
+    }, 900);
+  }
+
+  document.addEventListener("pointerdown", (e) => {
+    const btn = e.target.closest(".hud-btn, .ops-btn, .tape-pill, .tape-btn");
+    if (!btn || btn.disabled) return;
+    applyTactileGlow(btn, e.clientX, e.clientY);
+  }, { passive: true });
+
+  function flashKpi(el, newText, isNeg = false) {
+    if (!el) return;
+    const key = el.id || "";
+    const prev = prevKpiVals[key];
+    el.textContent = newText;
+    if (prev !== undefined && prev !== newText) {
+      const cls = isNeg ? "kpi-pop-neg" : "kpi-pop";
+      el.classList.remove("kpi-pop", "kpi-pop-neg");
+      void el.offsetWidth;
+      el.classList.add(cls);
+      clearTimeout(el._kpiTimer);
+      el._kpiTimer = setTimeout(() => { el.classList.remove("kpi-pop", "kpi-pop-neg"); }, 500);
+    }
+    prevKpiVals[key] = newText;
+  }
+
+  function flarePanel(panelId, variant = "flare-cyan") {
+    const el = $(panelId);
+    if (!el) return;
+    el.classList.remove("flare-cyan", "flare-pink", "flare-emerald");
+    void el.offsetWidth;
+    el.classList.add(variant);
+    clearTimeout(el._flareTimer);
+    el._flareTimer = setTimeout(() => {
+      el.classList.remove("flare-cyan", "flare-pink", "flare-emerald");
+    }, 920);
+  }
+
+  function setLastEvent(label, tsSec, tone = "ev-cyan") {
+    const el = $("eventTickerVal");
+    if (!el) return;
+    el.textContent = label + " · " + fmtCetTime(tsSec || (Date.now() / 1000)) + " CET";
+    el.className = "event-ticker-val " + tone;
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -1810,21 +2285,46 @@
     ctx.stroke();
     ctx.restore();
 
-    // Pulsing neon-white live tip
+    // Event-driven live cursor beacon (flares emerald/crimson ONLY on real equity delta)
     const tipX = toX(pts.length - 1);
     const tipY = toY(lastEq);
-    const pulse = 4 + 3 * Math.sin(t * 0.008);
+    const nowMs = performance.now();
     ctx.save();
-    ctx.strokeStyle = isUp ? "#00f6ff" : "#ff1f8f";
-    ctx.lineWidth = 1.5;
+    if (eqDeltaFlare) {
+      const elapsed = nowMs - eqDeltaFlare.startMs;
+      if (elapsed >= 0 && elapsed < eqDeltaFlare.dur) {
+        const p = elapsed / eqDeltaFlare.dur;
+        const flareColor = eqDeltaFlare.dir >= 0 ? "#00ff9d" : "#ff2a6d";
+        ctx.globalAlpha = 1 - p;
+        ctx.strokeStyle = flareColor;
+        ctx.lineWidth = 2.4 * (1 - p * 0.5);
+        ctx.shadowColor = flareColor;
+        ctx.shadowBlur = 18;
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, 5 + p * 22, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = flareColor;
+        ctx.shadowColor = flareColor;
+        ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, 4.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (elapsed >= eqDeltaFlare.dur) {
+        eqDeltaFlare = null;
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = isUp ? "rgba(0, 246, 255, 0.72)" : "rgba(255, 31, 143, 0.78)";
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.arc(tipX, tipY, pulse + 3, 0, Math.PI * 2);
+    ctx.arc(tipX, tipY, 6.2, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = "#f5fcff";
-    ctx.shadowColor = "#f5fcff";
-    ctx.shadowBlur = 14;
+    ctx.shadowColor = isUp ? "#00f6ff" : "#ff1f8f";
+    ctx.shadowBlur = 12;
     ctx.beginPath();
-    ctx.arc(tipX, tipY, 3.6, 0, Math.PI * 2);
+    ctx.arc(tipX, tipY, 3.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
@@ -1842,8 +2342,8 @@
     ctx.restore();
   }
 
-  // ==================== 4. HOLOGRAPHIC 8-AGENT NEURAL RADAR ====================
-  function drawAgentRadar(t) {
+  // ==================== 4. HOLOGRAPHIC 8-AGENT NEURAL RADAR (EVENT-DRIVEN) ====================
+  function drawAgentRadar() {
     const c = $("radarCanvas");
     const ctx = c.getContext("2d");
     const rect = c.getBoundingClientRect();
@@ -1851,95 +2351,59 @@
     const h = rect.height;
     ctx.clearRect(0, 0, w, h);
 
+    const nowMs = performance.now();
     const cx = w * 0.5;
     const cy = h * 0.5;
     const maxR = Math.min(w, h) * 0.39;
 
-    // Concentric rings
+    // Static precision concentric rings (no fake rotating sweep)
     for (const frac of [0.38, 0.7, 1.0]) {
-      ctx.strokeStyle = frac === 1.0 ? "rgba(0, 246, 255, 0.35)" : "rgba(0, 246, 255, 0.16)";
+      ctx.strokeStyle = frac === 1.0 ? "rgba(0, 246, 255, 0.34)" : "rgba(0, 246, 255, 0.15)";
       ctx.lineWidth = frac === 1.0 ? 1.3 : 1;
       ctx.beginPath();
       ctx.arc(cx, cy, maxR * frac, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Rotating targeting ticks
-    const sweepAng = (t * 0.0014) % (Math.PI * 2);
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(sweepAng);
-    // Sweeping radar cone
-    const cone = ctx.createRadialGradient(0, 0, 6, 0, 0, maxR);
-    cone.addColorStop(0, "rgba(0, 246, 255, 0.30)");
-    cone.addColorStop(1, "rgba(0, 246, 255, 0.0)");
-    ctx.fillStyle = cone;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, maxR, -0.42, 0);
-    ctx.closePath();
-    ctx.fill();
-
-    // Leading laser edge
-    ctx.strokeStyle = "#00f6ff";
-    ctx.lineWidth = 1.6;
-    ctx.shadowColor = "#00f6ff";
-    ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(maxR, 0);
-    ctx.stroke();
-    ctx.restore();
-
     const agents = (liveState && liveState.agents) ? liveState.agents : [];
     const killed = liveState && liveState.kill_switch;
+    const nodeCoords = [];
 
-    // Draw 8 orbital agent nodes + animated data beams to Governor core
+    // Draw 8 orbital agent nodes (steady state unless a real heartbeat tick fired)
     agents.forEach((ag, i) => {
       const ang = (i / 8) * Math.PI * 2 - Math.PI / 2;
       const nx = cx + Math.cos(ang) * maxR;
       const ny = cy + Math.sin(ang) * maxR;
-      const ok = ag.status === "OK" && ag.age_s < 1200;
-      const nodeColor = ok ? "#00f6ff" : "#ff1f8f";
+      nodeCoords[i] = { nx, ny, ang };
 
-      // Static beam
-      ctx.strokeStyle = ok ? "rgba(0, 246, 255, 0.22)" : "rgba(255, 31, 143, 0.35)";
-      ctx.lineWidth = 1.2;
+      const ok = ag.status === "OK" && ag.age_s < 1200;
+      const aging = ok && ag.age_s >= 300;
+      const nodeColor = !ok ? "#ff1f8f" : (aging ? "#ffc83c" : "#00f6ff");
+
+      // Static spoke
+      ctx.strokeStyle = !ok ? "rgba(255, 31, 143, 0.32)" : (aging ? "rgba(255, 200, 60, 0.24)" : "rgba(0, 246, 255, 0.20)");
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.moveTo(nx, ny);
       ctx.lineTo(cx, cy);
       ctx.stroke();
 
-      // Animated data packet shooting from agent to core
-      const pkt = ((t * 0.0009) + i * 0.13) % 1;
-      const px = nx + (cx - nx) * pkt;
-      const py = ny + (cy - ny) * pkt;
+      // Steady node circle
       ctx.save();
-      ctx.fillStyle = i % 2 === 0 ? "#f5fcff" : "#ff4fd8";
-      ctx.shadowColor = nodeColor;
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Node glow circle
-      const pulse = 1 + 0.22 * Math.sin(t * 0.006 + i);
-      ctx.save();
-      ctx.fillStyle = "rgba(4, 10, 26, 0.92)";
+      ctx.fillStyle = "rgba(4, 10, 26, 0.94)";
       ctx.strokeStyle = nodeColor;
       ctx.lineWidth = 2;
       ctx.shadowColor = nodeColor;
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = ok ? 10 : 12;
       ctx.beginPath();
-      ctx.arc(nx, ny, 9.5 * pulse, 0, Math.PI * 2);
+      ctx.arc(nx, ny, 9.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Inner neon-white core
-      ctx.fillStyle = "#f5fcff";
+      // Inner core
+      ctx.fillStyle = ok ? "#f5fcff" : "#ff8fd0";
       ctx.beginPath();
-      ctx.arc(nx, ny, 3.2, 0, Math.PI * 2);
+      ctx.arc(nx, ny, 3.1, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
@@ -1952,17 +2416,86 @@
       ctx.font = "800 9.5px " + getComputedStyle(document.body).fontFamily;
       ctx.fillStyle = "#f5fcff";
       ctx.shadowColor = nodeColor;
-      ctx.shadowBlur = 6;
+      ctx.shadowBlur = 5;
       ctx.fillText(ag.label, lx, ly - 4);
       ctx.font = "700 8.5px " + getComputedStyle(document.body).fontFamily;
-      ctx.fillStyle = ok ? "#0aefff" : "#ff4fd8";
-      const ageTxt = ag.age_s < 60 ? Math.round(ag.age_s) + "s" : Math.round(ag.age_s / 60) + "m";
+      ctx.fillStyle = nodeColor;
+      const ageTxt = ag.age_s >= 9000 ? "--" : (ag.age_s < 60 ? Math.round(ag.age_s) + "s" : Math.round(ag.age_s / 60) + "m");
       ctx.fillText(ageTxt, lx, ly + 7);
       ctx.restore();
     });
 
-    // Central Risk Governor Hex-Core
-    const hexR = 26;
+    // Event-driven expanding shockwave rings around nodes that JUST ticked
+    for (let i = agentShockwaves.length - 1; i >= 0; i--) {
+      const sw = agentShockwaves[i];
+      const elapsed = nowMs - sw.startMs;
+      if (elapsed > sw.dur) { agentShockwaves.splice(i, 1); continue; }
+      if (elapsed < 0) continue;
+      const coord = nodeCoords[sw.idx];
+      if (!coord) continue;
+      const p = elapsed / sw.dur;
+      ctx.save();
+      ctx.globalAlpha = (1 - p) * 0.92;
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = 2.4 * (1 - p * 0.5);
+      ctx.shadowColor = sw.color;
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.arc(coord.nx, coord.ny, 10 + p * 26, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Event-driven glowing data-packet beams shooting from ticking node into GOV hex-core
+    for (let i = agentBeams.length - 1; i >= 0; i--) {
+      const bm = agentBeams[i];
+      const elapsed = nowMs - bm.startMs;
+      if (elapsed > bm.dur) { agentBeams.splice(i, 1); continue; }
+      if (elapsed < 0) continue;
+      const coord = nodeCoords[bm.idx];
+      if (!coord) continue;
+      const p = elapsed / bm.dur;
+      const headX = coord.nx + (cx - coord.nx) * p;
+      const headY = coord.ny + (cy - coord.ny) * p;
+      const tailP = Math.max(0, p - 0.28);
+      const tailX = coord.nx + (cx - coord.nx) * tailP;
+      const tailY = coord.ny + (cy - coord.ny) * tailP;
+
+      ctx.save();
+      const grad = ctx.createLinearGradient(tailX, tailY, headX, headY);
+      grad.addColorStop(0, "transparent");
+      grad.addColorStop(0.65, bm.color);
+      grad.addColorStop(1, "#f5fcff");
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 2.6;
+      ctx.shadowColor = bm.color;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.moveTo(tailX, tailY);
+      ctx.lineTo(headX, headY);
+      ctx.stroke();
+
+      ctx.fillStyle = "#f5fcff";
+      ctx.beginPath();
+      ctx.arc(headX, headY, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Central Risk Governor Hex-Core (flares ONLY when a real data-packet beam arrives)
+    let coreFlareP = 0;
+    let coreFlareColor = "#00f6ff";
+    if (hexCoreFlare) {
+      const el = nowMs - hexCoreFlare.startMs;
+      if (el >= 0 && el < hexCoreFlare.dur) {
+        coreFlareP = Math.sin((el / hexCoreFlare.dur) * Math.PI);
+        coreFlareColor = hexCoreFlare.color || "#00f6ff";
+      } else if (el >= hexCoreFlare.dur) {
+        hexCoreFlare = null;
+      }
+    }
+
+    const hexR = 26 + coreFlareP * 3.5;
     ctx.save();
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
@@ -1973,11 +2506,13 @@
       else ctx.lineTo(hx, hy);
     }
     ctx.closePath();
-    ctx.fillStyle = killed ? "rgba(255, 31, 143, 0.35)" : "rgba(0, 246, 255, 0.18)";
-    ctx.strokeStyle = killed ? "#ff1f8f" : "#00f6ff";
-    ctx.lineWidth = 2.2;
-    ctx.shadowColor = killed ? "#ff1f8f" : "#00f6ff";
-    ctx.shadowBlur = 18;
+    ctx.fillStyle = killed
+      ? "rgba(255, 31, 143, 0.35)"
+      : (coreFlareP > 0 ? "rgba(0, 255, 195, " + (0.22 + coreFlareP * 0.25).toFixed(2) + ")" : "rgba(0, 246, 255, 0.16)");
+    ctx.strokeStyle = killed ? "#ff1f8f" : (coreFlareP > 0.2 ? coreFlareColor : "#00f6ff");
+    ctx.lineWidth = 2.2 + coreFlareP * 1.4;
+    ctx.shadowColor = killed ? "#ff1f8f" : coreFlareColor;
+    ctx.shadowBlur = 14 + coreFlareP * 22;
     ctx.fill();
     ctx.stroke();
 
@@ -2016,10 +2551,10 @@
     fb.textContent = st.hl_feed_ok ? "HL LIVE " + st.hl_feed_age_s.toFixed(0) + "S" : "HL CACHE";
     fb.className = "badge " + (st.hl_feed_ok ? "badge-ok" : "badge-warn");
 
-    // Hero numbers
-    $("equityVal").textContent = fmtUsd(st.equity);
+    // Hero numbers (with value-change micro-animation)
+    flashKpi($("equityVal"), fmtUsd(st.equity), lastEquityVal !== null && st.equity < lastEquityVal);
     const dp = $("dailyPnlVal");
-    dp.textContent = fmtUsd(st.daily_pnl, true);
+    flashKpi(dp, fmtUsd(st.daily_pnl, true), st.daily_pnl < 0);
     dp.className = "metric-val " + (st.daily_pnl >= 0 ? "pos" : "neg");
     $("dailyPnlSub").textContent =
       (st.daily_pnl_pct >= 0 ? "+" : "") + st.daily_pnl_pct.toFixed(2) + "% | UNRL " + fmtUsd(st.unrealized_pnl, true);
@@ -2109,10 +2644,10 @@
     // Solana 20s Meme Telemetry
     const mt = st.meme_tripwires || {};
     $("heliusMeta").textContent = "HELIUS RPC: " + (mt.helius_rpc_status || "ONLINE");
-    $("memeScans").textContent = mt.total_scans ?? 0;
-    $("memeUnique").textContent = mt.unique_mints ?? 0;
-    $("memeRug").textContent = (mt.rug_blocks || 0) + (mt.liq_blocks || 0);
-    $("memeBrk").textContent = mt.breakout_blocks ?? 0;
+    flashKpi($("memeScans"), String(mt.total_scans ?? 0), false);
+    flashKpi($("memeUnique"), String(mt.unique_mints ?? 0), false);
+    flashKpi($("memeRug"), String((mt.rug_blocks || 0) + (mt.liq_blocks || 0)), true);
+    flashKpi($("memeBrk"), String(mt.breakout_blocks ?? 0), false);
     const hits = mt.tripwire_hits || {};
     $("twDev").textContent = hits.DEV_SOLD ?? 0;
     $("twHold").textContent = hits.HOLDERS_EXIT ?? 0;
@@ -2123,25 +2658,11 @@
     if (thr.holders_peel_pct) $("twHoldThr").textContent = "PEEL >=" + thr.holders_peel_pct + "%";
     if (thr.liq_drop_pct) $("twLpThr").textContent = "DROP >=" + thr.liq_drop_pct + "%";
 
-    // Signal Tape
-    const sigs = st.recent_signals || [];
-    $("tapeMeta").textContent = st.signals_logged + " SIGNALS LOGGED // LATEST 25";
-    const tbody = $("sigTbody");
-    tbody.innerHTML = sigs.map(s => {
-      const isNew = s.id > lastSignalId && lastSignalId > 0;
-      const laneCls = s.lane === "meme" ? "lane-meme" : "lane-perp";
-      const vCls = s.verdict === "PASS" ? "verdict-pass" : "verdict-block";
-      return `
-        <tr class="${isNew ? "new-row" : ""}">
-          <td style="color:var(--text-muted)">${fmtCetTime(s.ts)}</td>
-          <td><span class="lane-tag ${laneCls}">${s.lane.toUpperCase()}</span></td>
-          <td style="font-weight:800; color:var(--white-neon)">${s.symbol}${s.copy_signal_wallets > 0 ? `<span class="copy-badge">[COPY x${s.copy_signal_wallets}]</span>` : ""}</td>
-          <td>${fmtPx(s.close_price)}</td>
-          <td>${s.rel_vol.toFixed(2)}x</td>
-          <td><span class="${vCls}">${s.verdict}</span></td>
-          <td class="reason-cell" title="${s.reason.replace(/"/g, "&quot;")}">${s.reason}</td>
-        </tr>`;
-    }).join("");
+    // Signal Tape header sync (table rows managed by full-history /api/signals engine)
+    if (typeof st.signals_total === "number" && st.signals_total > tapeState.totalAll) {
+      tapeState.totalAll = st.signals_total;
+      updateTapeChrome();
+    }
 
     // Top Block Reasons
     const reasons = st.block_reasons || [];
@@ -2295,31 +2816,335 @@
     $("ribbonTrack").innerHTML = ribbonItems.join('<span class="sep">◆</span>');
   }
 
-  // ==================== 6. LIVE POLLING & ACTION TRIGGERS ====================
+  // ==================== 5B. FULL SCROLLABLE SIGNAL TAPE ENGINE (/api/signals) ====================
+  function escSig(v) {
+    return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function buildSignalRowHtml(s, newCls = "") {
+    const lane = String(s.lane || "").toLowerCase();
+    const laneCls = lane === "meme" ? "lane-meme" : "lane-perp";
+    const vCls = s.verdict === "PASS" ? "verdict-pass" : "verdict-block";
+    const copyTag = s.copy_signal_wallets > 0 ? `<span class="copy-badge">[COPY x${s.copy_signal_wallets}]</span>` : "";
+    const rsn = escSig(s.reason || "--");
+    return `<tr data-sig-id="${s.id}" class="${newCls}">
+      <td style="color:var(--text-muted)">${fmtCetTime(s.ts)}</td>
+      <td><span class="lane-tag ${laneCls}">${escSig(lane.toUpperCase())}</span></td>
+      <td style="font-weight:800; color:var(--white-neon)">${escSig(s.symbol)}${copyTag}</td>
+      <td>${fmtPx(s.close_price)}</td>
+      <td>${Number(s.rel_vol || 0).toFixed(2)}x</td>
+      <td><span class="${vCls}">${escSig(s.verdict)}</span></td>
+      <td class="reason-cell" title="${rsn}">${rsn}</td>
+    </tr>`;
+  }
+
+  function signalMatchesTapeFilter(s) {
+    if (tapeState.verdict !== "ALL" && s.verdict !== tapeState.verdict) return false;
+    if (tapeState.lane !== "ALL" && String(s.lane || "").toUpperCase() !== tapeState.lane) return false;
+    if (tapeState.q) {
+      const ql = tapeState.q.toLowerCase();
+      const hay = [s.symbol, s.mint, s.reason, s.verdict, s.lane].join(" ").toLowerCase();
+      if (!hay.includes(ql)) return false;
+    }
+    return true;
+  }
+
+  function updateTapeChrome() {
+    const shown = tapeState.signals.length;
+    const isFiltered = tapeState.verdict !== "ALL" || tapeState.lane !== "ALL" || Boolean(tapeState.q);
+    if (isFiltered) {
+      $("tapeMeta").textContent = `SHOWING ${shown} OF ${tapeState.totalFiltered} MATCHED (${tapeState.totalAll} LOGGED)`;
+      $("tapeCountLbl").textContent = `SHOWING ${shown} / ${tapeState.totalFiltered} MATCHED`;
+    } else {
+      $("tapeMeta").textContent = `SHOWING ${shown} OF ${tapeState.totalAll} LOGGED`;
+      $("tapeCountLbl").textContent = `SHOWING ${shown} / ${tapeState.totalAll} LOGGED`;
+    }
+    const moreBtn = $("btnSigLoadMore");
+    const allBtn = $("btnSigLoadAll");
+    const rem = Math.max(0, tapeState.totalFiltered - shown);
+    moreBtn.disabled = tapeState.loading || !tapeState.hasMore;
+    allBtn.disabled = tapeState.loading || !tapeState.hasMore;
+    moreBtn.textContent = tapeState.loading ? "LOADING..." : (rem > 0 ? `LOAD MORE (+${Math.min(100, rem)})` : "ALL LOADED");
+    allBtn.textContent = rem > 0 ? `LOAD ALL (${tapeState.totalFiltered})` : "ALL LOADED";
+  }
+
+  async function fetchSignalsPage({ reset = false, limit = 100 } = {}) {
+    if (tapeState.loading) return;
+    tapeState.loading = true;
+    updateTapeChrome();
+    try {
+      const offset = reset ? 0 : tapeState.signals.length;
+      const params = new URLSearchParams({
+        limit: String(limit),
+        offset: String(offset),
+        verdict: tapeState.verdict,
+        lane: tapeState.lane,
+      });
+      if (tapeState.q) params.set("q", tapeState.q);
+      const res = await fetch("/api/signals?" + params.toString(), { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rows = Array.isArray(data.signals) ? data.signals : [];
+      tapeState.totalAll = Number(data.total_all || 0);
+      tapeState.totalFiltered = Number(data.total_filtered || 0);
+      tapeState.hasMore = Boolean(data.has_more);
+      tapeState.initialized = true;
+
+      const tbody = $("sigTbody");
+      if (reset) {
+        tapeState.signals = [];
+        tapeState.idSet.clear();
+        for (const r of rows) {
+          tapeState.signals.push(r);
+          tapeState.idSet.add(r.id);
+        }
+        if (rows.length) {
+          tbody.innerHTML = rows.map(r => buildSignalRowHtml(r)).join("");
+          if (rows[0].id > tapeState.newestId) tapeState.newestId = rows[0].id;
+        } else {
+          tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted); text-align:center; padding:18px 6px;">NO SIGNALS MATCH CURRENT FILTER</td></tr>`;
+        }
+        $("tapeTableWrap").scrollTop = 0;
+      } else {
+        const fresh = [];
+        for (const r of rows) {
+          if (!tapeState.idSet.has(r.id)) {
+            tapeState.idSet.add(r.id);
+            tapeState.signals.push(r);
+            fresh.push(r);
+          }
+        }
+        if (fresh.length) {
+          tbody.insertAdjacentHTML("beforeend", fresh.map(r => buildSignalRowHtml(r)).join(""));
+        }
+      }
+    } catch (_) {
+      // keep existing tape rows visible
+    } finally {
+      tapeState.loading = false;
+      updateTapeChrome();
+    }
+  }
+
+  async function loadAllSignals() {
+    if (tapeState.loading || !tapeState.hasMore) return;
+    const MAX_DOM_ROWS = 2500;
+    while (tapeState.hasMore && tapeState.signals.length < MAX_DOM_ROWS) {
+      const rem = Math.min(500, MAX_DOM_ROWS - tapeState.signals.length);
+      await fetchSignalsPage({ reset: false, limit: rem });
+      if (tapeState.loading) break;
+    }
+    if (tapeState.signals.length >= MAX_DOM_ROWS && tapeState.hasMore) {
+      showToast("LOADED LATEST " + MAX_DOM_ROWS + " SIGNALS (USE SEARCH/FILTERS FOR OLDER)", false);
+    }
+  }
+
+  function prependNewSignals(recentList) {
+    if (!tapeState.initialized || !Array.isArray(recentList) || !recentList.length) return 0;
+    const toPrepend = [];
+    for (const s of recentList) {
+      if (s.id > tapeState.newestId && !tapeState.idSet.has(s.id)) {
+        if (signalMatchesTapeFilter(s)) {
+          toPrepend.push(s);
+        }
+      }
+    }
+    if (recentList[0].id > tapeState.newestId) {
+      tapeState.newestId = recentList[0].id;
+    }
+    if (!toPrepend.length) {
+      updateTapeChrome();
+      return 0;
+    }
+    const wrap = $("tapeTableWrap");
+    const tbody = $("sigTbody");
+    const prevScrollTop = wrap.scrollTop;
+    const prevScrollHeight = wrap.scrollHeight;
+    const wasEmpty = tapeState.signals.length === 0;
+
+    // Preserve descending order at top
+    for (let i = toPrepend.length - 1; i >= 0; i--) {
+      tapeState.signals.unshift(toPrepend[i]);
+      tapeState.idSet.add(toPrepend[i].id);
+    }
+    tapeState.totalFiltered += toPrepend.length;
+
+    const htmlChunk = toPrepend.map(s => buildSignalRowHtml(s, s.verdict === "PASS" ? "new-row-pass" : "new-row-block")).join("");
+    if (wasEmpty) {
+      tbody.innerHTML = htmlChunk;
+    } else {
+      tbody.insertAdjacentHTML("afterbegin", htmlChunk);
+    }
+
+    // Preserve user scroll position if they are scrolled down reading history
+    if (prevScrollTop > 10) {
+      const deltaH = wrap.scrollHeight - prevScrollHeight;
+      wrap.scrollTop = prevScrollTop + deltaH;
+    }
+    updateTapeChrome();
+    return toPrepend.length;
+  }
+
+  function syncTapeFilterPills() {
+    document.querySelectorAll(".tape-pill").forEach(btn => {
+      const ft = btn.dataset.filterType;
+      const fv = btn.dataset.filterVal;
+      let active = false;
+      if (ft === "reset") active = (tapeState.verdict === "ALL" && tapeState.lane === "ALL");
+      else if (ft === "verdict") active = (tapeState.verdict === fv);
+      else if (ft === "lane") active = (tapeState.lane === fv);
+      btn.classList.toggle("active", active);
+    });
+  }
+
+  document.querySelectorAll(".tape-pill").forEach(btn => {
+    btn.addEventListener("click", () => {
+      haptic("tap");
+      const ft = btn.dataset.filterType;
+      const fv = btn.dataset.filterVal;
+      if (ft === "reset") {
+        tapeState.verdict = "ALL";
+        tapeState.lane = "ALL";
+      } else if (ft === "verdict") {
+        tapeState.verdict = (tapeState.verdict === fv) ? "ALL" : fv;
+      } else if (ft === "lane") {
+        tapeState.lane = (tapeState.lane === fv) ? "ALL" : fv;
+      }
+      syncTapeFilterPills();
+      fetchSignalsPage({ reset: true, limit: 100 });
+    });
+  });
+
+  let sigSearchDebounce = null;
+  $("sigSearchInput").addEventListener("input", (e) => {
+    const val = e.target.value.trim();
+    clearTimeout(sigSearchDebounce);
+    sigSearchDebounce = setTimeout(() => {
+      tapeState.q = val;
+      fetchSignalsPage({ reset: true, limit: 100 });
+    }, 220);
+  });
+
+  $("btnSigLoadMore").addEventListener("click", () => {
+    haptic("tap");
+    fetchSignalsPage({ reset: false, limit: 100 });
+  });
+
+  $("btnSigLoadAll").addEventListener("click", () => {
+    haptic("tap");
+    loadAllSignals();
+  });
+
+  $("tapeTableWrap").addEventListener("scroll", () => {
+    const wrap = $("tapeTableWrap");
+    if (tapeState.hasMore && !tapeState.loading && (wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 72)) {
+      fetchSignalsPage({ reset: false, limit: 100 });
+    }
+  }, { passive: true });
+
+  // ==================== 6. LIVE POLLING & EVENT-DRIVEN TELEMETRY ====================
   async function pollState() {
+    const t0 = performance.now();
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
       if (!res.ok) return;
       const st = await res.json();
+      const rttMs = Math.max(1, Math.round(performance.now() - t0));
+      const nowMs = performance.now();
+
+      // Update sync latency pill & brief real-poll flash
+      const srvSec = st.server_ts_ms ? (st.server_ts_ms / 1000) : st.ts;
+      $("eqMeta").textContent = `SYNC ${rttMs}ms · ${fmtCetTime(srvSec)} CET`;
+      const syncPill = $("eqSyncPill");
+      syncPill.classList.add("sync-flash");
+      clearTimeout(syncPill._t);
+      syncPill._t = setTimeout(() => syncPill.classList.remove("sync-flash"), 360);
 
       // Append live MTM tick for oscilloscope
       liveEqTicks.push({ ts: st.ts, equity: st.equity });
       if (liveEqTicks.length > 50) liveEqTicks.shift();
 
-      // Explosive action FX on new signals, scan cycles, or P&L ticks
-      const newestSig = (st.recent_signals && st.recent_signals.length) ? st.recent_signals[0].id : 0;
+      // 1) Real 8-Agent Heartbeat Delta Detection -> Radar Shockwaves + Data Beams + Hex-Core Flare
+      const agents = st.agents || [];
+      let newestTickAgent = null;
+      agents.forEach((ag, idx) => {
+        const prevTs = prevAgentTs[ag.agent];
+        if (prevTs !== undefined && ag.ts > prevTs) {
+          const ok = ag.status === "OK";
+          const col = ok ? "#00f6ff" : "#ff1f8f";
+          agentShockwaves.push({ idx, startMs: nowMs, dur: 920, color: col });
+          agentBeams.push({ idx, startMs: nowMs + 40, dur: 640, color: col });
+          hexCoreFlare = { startMs: nowMs + 560, dur: 560, color: ok ? "#00ff9d" : "#ff1f8f" };
+          newestTickAgent = ag;
+        }
+        prevAgentTs[ag.agent] = ag.ts;
+      });
+      if (newestTickAgent) {
+        setLastEvent(newestTickAgent.label + " TICK", newestTickAgent.ts, "ev-cyan");
+      } else if (!liveState) {
+        setLastEvent("TELEMETRY SYNCED", srvSec, "ev-cyan");
+      }
+
+      // 2) Real Equity Delta -> Oscilloscope Emerald / Crimson Flare
+      if (lastEquityVal !== null && Math.abs(st.equity - lastEquityVal) >= 0.005) {
+        const dir = st.equity > lastEquityVal ? 1 : -1;
+        eqDeltaFlare = { dir, startMs: nowMs, dur: 1150 };
+        flarePanel("eqPanel", dir > 0 ? "flare-emerald" : "flare-pink");
+        setLastEvent((dir > 0 ? "EQUITY +" : "EQUITY ") + fmtUsd(st.equity - lastEquityVal, true), srvSec, dir > 0 ? "ev-emerald" : "ev-pink");
+      }
+
+      // 3) Real New Signal Detection -> Prepend to Tape + Panel Shockwave + FX
+      const newestSig = st.latest_signal_id || ((st.recent_signals && st.recent_signals.length) ? st.recent_signals[0].id : 0);
       if (lastSignalId > 0 && newestSig > lastSignalId) {
-        const passed = st.recent_signals[0].verdict === "PASS";
-        triggerExplosion(window.innerWidth * 0.35, window.innerHeight * 0.78, passed ? "#00f6ff" : "#ff1f8f", passed ? 1.35 : 0.85);
-        triggerLaserSweep(passed ? "#00f6ff" : "#ff1f8f");
+        const topSig = (st.recent_signals && st.recent_signals[0]) ? st.recent_signals[0] : null;
+        const passed = topSig && topSig.verdict === "PASS";
+        prependNewSignals(st.recent_signals || []);
+        flarePanel("tapePanel", passed ? "flare-emerald" : "flare-pink");
+        if (topSig) {
+          setLastEvent((passed ? "PASS SIGNAL: " : "BLOCK: ") + topSig.symbol, topSig.ts, passed ? "ev-emerald" : "ev-pink");
+        }
+        triggerExplosion(window.innerWidth * 0.35, window.innerHeight * 0.78, passed ? "#00ff9d" : "#ff1f8f", passed ? 1.3 : 0.75);
+        if (passed) triggerLaserSweep("#00ff9d");
       }
+
+      // 4) Real Scan Cycle Completion -> Meme Panel Flare
       if (lastCycleCount >= 0 && st.scan_cycles_completed > lastCycleCount) {
-        triggerExplosion(window.innerWidth * 0.72, window.innerHeight * 0.34, "#00f6ff", 1.2);
-        triggerLaserSweep("#00f6ff");
+        const deltaCycles = st.scan_cycles_completed - lastCycleCount;
+        flarePanel("memePanel", "flare-cyan");
+        setLastEvent("SCOUT SCAN +" + deltaCycles, srvSec, "ev-cyan");
       }
-      if (lastUnrealized !== null && Math.abs(st.unrealized_pnl - lastUnrealized) >= 0.35) {
-        const up = st.unrealized_pnl > lastUnrealized;
-        triggerExplosion(window.innerWidth * 0.28, window.innerHeight * 0.45, up ? "#00f6ff" : "#ff1f8f", 0.75);
+
+      // 5) Real Copy-Signal Detection -> Copy Panel Shockwave
+      const copyDet = (st.copy_signals && typeof st.copy_signals.total_detections === "number") ? st.copy_signals.total_detections : 0;
+      if (lastCopyDetections !== null && copyDet > lastCopyDetections) {
+        const dCopy = copyDet - lastCopyDetections;
+        flarePanel("copyPanel", "flare-pink");
+        setLastEvent("COPY HIT +" + dCopy, srvSec, "ev-pink");
+        triggerExplosion(window.innerWidth * 0.75, window.innerHeight * 0.75, "#ff1f8f", 1.15);
+      }
+
+      // 6) Real Position Open/Close -> Positions Panel Shockwave
+      const posCount = (st.positions || []).length;
+      if (lastPosCount !== null && posCount !== lastPosCount) {
+        const opened = posCount > lastPosCount;
+        flarePanel("posPanel", opened ? "flare-emerald" : "flare-cyan");
+        setLastEvent(opened ? "POSITION OPENED" : "POSITION CLOSED", srvSec, opened ? "ev-emerald" : "ev-cyan");
+        triggerLaserSweep(opened ? "#00ff9d" : "#00f6ff");
+      }
+
+      // 7) Real Payout Recorded -> Payout Panel Shockwave
+      const poCount = (st.payout && Array.isArray(st.payout.recent_payouts)) ? st.payout.recent_payouts.length : 0;
+      if (lastPayoutCount !== null && poCount > lastPayoutCount) {
+        flarePanel("payoutPanel", "flare-emerald");
+        setLastEvent("PAYOUT RECORDED", srvSec, "ev-emerald");
+      }
+
+      // 8) Real Circuit Breaker State Change -> Radar Panel Shockwave
+      const brkSig = (st.circuit_breakers || []).map(b => b.id + ":" + (b.active ? "1" : "0")).join("|");
+      if (lastBreakerSig !== null && brkSig !== lastBreakerSig) {
+        const anyTripped = (st.circuit_breakers || []).some(b => b.active);
+        flarePanel("radarPanel", anyTripped ? "flare-pink" : "flare-emerald");
+        setLastEvent(anyTripped ? "BREAKER TRIPPED" : "BREAKERS CLEARED", srvSec, anyTripped ? "ev-pink" : "ev-emerald");
       }
 
       liveState = st;
@@ -2327,6 +3152,17 @@
       lastSignalId = newestSig;
       lastCycleCount = st.scan_cycles_completed;
       lastUnrealized = st.unrealized_pnl;
+      lastEquityVal = st.equity;
+      lastPosCount = posCount;
+      lastCopyDetections = copyDet;
+      lastPayoutCount = poCount;
+      lastBreakerSig = brkSig;
+
+      // Initial full-history signal tape load
+      if (!tapeState.initialized) {
+        tapeState.totalAll = st.signals_total ?? st.signals_logged ?? 0;
+        fetchSignalsPage({ reset: true, limit: 100 });
+      }
     } catch (err) {
       // Keep last known state visible
     }
@@ -2357,9 +3193,10 @@
     }
   }
 
-  $("btnPause").addEventListener("click", (e) => sendAction("pause_all", e.currentTarget));
-  $("btnResume").addEventListener("click", (e) => sendAction("resume_all", e.currentTarget));
+  $("btnPause").addEventListener("click", (e) => { haptic("alert"); sendAction("pause_all", e.currentTarget); });
+  $("btnResume").addEventListener("click", (e) => { haptic("confirm"); sendAction("resume_all", e.currentTarget); });
   $("btnKill").addEventListener("click", (e) => {
+    haptic("alert");
     const btn = e.currentTarget;
     const isCurrentlyKilled = liveState && liveState.kill_switch;
     if (!killArmed) {
@@ -2400,6 +3237,7 @@
   }
 
   $("btnEmergPause").addEventListener("click", async (e) => {
+    haptic("alert");
     const btn = e.currentTarget;
     const act = btn.dataset.nextAction || "pause";
     const { ok, data } = await postJson("/api/control/pause", { action: act }, btn);
@@ -2408,6 +3246,7 @@
   });
 
   $("btnForcePaper").addEventListener("click", async (e) => {
+    haptic("alert");
     const btn = e.currentTarget;
     const { ok, data } = await postJson("/api/control/pause", { action: "paper" }, btn);
     showToast(ok ? "MODE FORCED TO PAPER" : (data.error || "FORCE PAPER FAILED"), !ok);
@@ -2415,6 +3254,7 @@
   });
 
   $("btnArmLive").addEventListener("click", () => {
+    haptic("tap");
     if ($("btnArmLive").disabled) return;
     $("liveConfirmBox").classList.add("open");
     $("liveConfirmInput").value = "";
@@ -2423,6 +3263,7 @@
   });
 
   $("btnCancelLive").addEventListener("click", () => {
+    haptic("tap");
     $("liveConfirmBox").classList.remove("open");
     $("liveConfirmInput").value = "";
     $("btnConfirmLive").disabled = true;
@@ -2433,6 +3274,7 @@
   });
 
   $("btnConfirmLive").addEventListener("click", async (e) => {
+    haptic("confirm");
     const btn = e.currentTarget;
     const confirm = $("liveConfirmInput").value.trim();
     const { ok, data } = await postJson("/api/control/go_live", { confirm }, btn);
@@ -2455,6 +3297,7 @@
   $("payoutConfirmInput").addEventListener("input", syncPayoutSubmitState);
 
   $("btnPayoutMax").addEventListener("click", () => {
+    haptic("tap");
     const po = (liveState && liveState.payout) ? liveState.payout : {};
     const isLive = String(po.mode || "PAPER").toUpperCase() === "LIVE";
     const maxVal = isLive ? Number(po.live_sweepable_sol || 0) : Number(po.paper_available_usd || 0);
@@ -2463,6 +3306,7 @@
   });
 
   $("btnPayoutSubmit").addEventListener("click", async (e) => {
+    haptic("confirm");
     const btn = e.currentTarget;
     const po = (liveState && liveState.payout) ? liveState.payout : {};
     const isLive = String(po.mode || "PAPER").toUpperCase() === "LIVE";
@@ -2481,30 +3325,16 @@
     pollState();
   });
 
-  // Live CET digital clock + subtle rhythmic daemon heartbeat pulse
+  // Live CET digital clock (NO fake interval shockwaves)
   setInterval(() => {
     $("cetClock").textContent = fmtCetTime(Date.now() / 1000);
   }, 500);
 
-  setInterval(() => {
-    if (liveState && !liveState.kill_switch) {
-      const r = $("radarCanvas").getBoundingClientRect();
-      shockwaves.push({
-        x: r.left + r.width / 2,
-        y: r.top + r.height / 2,
-        r: 22,
-        maxR: Math.min(r.width, r.height) * 0.44,
-        alpha: 0.42,
-        color: "#00f6ff",
-      });
-    }
-  }, 5500);
-
-  // Animation loop
+  // Animation loop (all radar/oscilloscope/panel FX are 100% real-event driven)
   function frame(t) {
     drawSynthwaveBg(t);
     drawEquityOscilloscope(t);
-    drawAgentRadar(t);
+    drawAgentRadar();
     drawFx();
     requestAnimationFrame(frame);
   }
@@ -2512,11 +3342,6 @@
   window.addEventListener("resize", resizeCanvases);
   resizeCanvases();
   $("cetClock").textContent = fmtCetTime(Date.now() / 1000);
-  // Opening explosive boot sweep
-  setTimeout(() => {
-    triggerLaserSweep("#00f6ff");
-    triggerExplosion(window.innerWidth * 0.5, window.innerHeight * 0.5, "#00f6ff", 1.4);
-  }, 250);
 
   pollState();
   setInterval(pollState, 2000);
