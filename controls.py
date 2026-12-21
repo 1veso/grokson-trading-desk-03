@@ -146,6 +146,40 @@ def handle_control_pause(
     return {"ok": False, "error": f"Unknown control action: {act}. Expected pause, resume, or paper."}
 
 
+def handle_control_lift_daily_loss(
+    db: DeskDB,
+    gov: RiskGovernor,
+    ack: Any,
+    *,
+    send_telegram: bool = True,
+) -> tuple[int, Dict[str, Any]]:
+    """Explicitly lift today's daily-loss halt in PAPER mode after operator acknowledgement."""
+    mode = str(gov.settings.get("mode", "PAPER")).upper()
+    if mode != "PAPER":
+        return 403, {"ok": False, "error": "Daily loss limit lift is restricted to PAPER mode only"}
+    if ack is not True:
+        return 400, {"ok": False, "error": "Explicit operator acknowledgement (ack: true) is required"}
+    try:
+        res = gov.lift_daily_loss(ack=True)
+    except PermissionError as exc:
+        return 403, {"ok": False, "error": str(exc)}
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+    if send_telegram:
+        try:
+            send_telegram_alert(
+                db,
+                (
+                    f"[PAPER] DAILY LOSS LIMIT LIFTED (#{res['daily_loss_lift_count_today']} today): "
+                    f"baseline reset to {res['daily_loss_baseline_usd']:+.2f} USD. "
+                    f"Hard stops & Cost Gate remain active."
+                ),
+            )
+        except Exception:
+            pass
+    return 200, res
+
+
 def handle_control_go_live(
     db: DeskDB,
     confirm_text: str,

@@ -72,6 +72,9 @@ class RiskGovernor:
             self.db.set_meta("daily_date_utc", today)
             self.db.set_meta("daily_pnl_usd", "0.0")
             self.db.set_meta("breaker_daily_loss", "0")
+            self.db.set_meta("daily_loss_override_day", "")
+            self.db.set_meta("daily_loss_baseline_usd", "0.0")
+            self.db.set_meta("daily_loss_lift_count", "0")
 
     def get_equity(self) -> float:
         return float(self.db.get_meta("paper_equity", str(self.settings.get("paper_equity", 10000.0))))
@@ -83,15 +86,96 @@ class RiskGovernor:
         self._roll_day_if_needed()
         return float(self.db.get_meta("daily_pnl_usd", "0.0"))
 
+    def get_daily_loss_baseline(self) -> float:
+        self._roll_day_if_needed()
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if self.db.get_meta("daily_loss_override_day", "") != today:
+            return 0.0
+        return float(self.db.get_meta("daily_loss_baseline_usd", "0.0") or 0.0)
+
+    def get_daily_loss_lift_count(self) -> int:
+        self._roll_day_if_needed()
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if self.db.get_meta("daily_loss_override_day", "") != today:
+            return 0
+        return int(self.db.get_meta("daily_loss_lift_count", "0") or 0)
+
+    def get_effective_daily_pnl(self) -> float:
+        return self.get_daily_pnl() - self.get_daily_loss_baseline()
+
+    def lift_daily_loss(self, ack: bool = False) -> Dict[str, Any]:
+        """Explicitly lift today's daily-loss halt in PAPER mode by resetting the loss baseline to current realized P&L."""
+        mode = str(self.settings.get("mode", "PAPER")).upper()
+        if mode != "PAPER":
+            raise PermissionError("Daily loss limit lift is restricted to PAPER mode only")
+        if ack is not True:
+            raise ValueError("Explicit operator acknowledgement (ack=True) is required")
+        self._roll_day_if_needed()
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        old_daily_pnl = self.get_daily_pnl()
+        old_baseline = self.get_daily_loss_baseline()
+        was_halted = self.db.get_meta("breaker_daily_loss", "0") == "1"
+        new_count = self.get_daily_loss_lift_count() + 1
+        now_ts = time.time()
+
+        self.db.set_meta("daily_loss_override_day", today)
+        self.db.set_meta("daily_loss_baseline_usd", f"{old_daily_pnl:.6f}")
+        self.db.set_meta("daily_loss_lift_count", str(new_count))
+        self.db.set_meta("daily_loss_last_lifted_ts", f"{now_ts:.3f}")
+        self.db.set_meta("breaker_daily_loss", "0")
+        for lane in ("perp", "spot", "meme"):
+            self.db.set_meta(f"consec_rejects_{lane}", "0")
+
+        self.db.log_event(
+            "governor",
+            "DAILY_LOSS_LIFTED",
+            (
+                f"Operator acknowledged & lifted daily loss limit (PAPER): "
+                f"realized_daily_pnl={old_daily_pnl:+.2f} USD, "
+                f"new_baseline={old_daily_pnl:+.2f} USD, "
+                f"lift_count_today={new_count}, day={today}"
+            ),
+            level="WARN",
+            payload={
+                "mode": mode,
+                "day_utc": today,
+                "was_halted": was_halted,
+                "realized_daily_pnl_usd": round(old_daily_pnl, 4),
+                "previous_baseline_usd": round(old_baseline, 4),
+                "new_baseline_usd": round(old_daily_pnl, 4),
+                "lift_count_today": new_count,
+                "lifted_at": round(now_ts, 3),
+            },
+        )
+        return {
+            "ok": True,
+            "mode": mode,
+            "day_utc": today,
+            "was_halted": was_halted,
+            "realized_daily_pnl_usd": round(old_daily_pnl, 4),
+            "previous_baseline_usd": round(old_baseline, 4),
+            "daily_loss_baseline_usd": round(old_daily_pnl, 4),
+            "effective_daily_pnl_usd": 0.0,
+            "daily_loss_lift_count_today": new_count,
+            "lifted_at": round(now_ts, 3),
+        }
+
     def record_daily_pnl(self, delta_usd: float) -> float:
         self._roll_day_if_needed()
         new_pnl = self.get_daily_pnl() + float(delta_usd)
         self.db.set_meta("daily_pnl_usd", f"{new_pnl:.6f}")
         self.set_equity(self.get_equity() + float(delta_usd))
         eq = self.get_equity()
-        if eq > 0 and (-new_pnl / eq) >= float(self.settings["pause_at_daily_loss"]):
+        eff_pnl = new_pnl - self.get_daily_loss_baseline()
+        limit_pct = float(self.settings["pause_at_daily_loss"])
+        if eq > 0 and (-eff_pnl / eq) >= limit_pct:
             self.db.set_meta("breaker_daily_loss", "1")
-            self.db.log_event("governor", "CIRCUIT_BREAKER", "Breaker #1: Daily loss >= 1% -> pausing all lanes till tomorrow", level="CRITICAL")
+            self.db.log_event(
+                "governor",
+                "CIRCUIT_BREAKER",
+                f"Breaker #1: Effective daily loss {(-eff_pnl / eq) * 100:.2f}% >= {limit_pct * 100:.2f}% -> pausing all lanes",
+                level="CRITICAL",
+            )
         return new_pnl
 
     # --- 3 EQUAL KILL SWITCHES (file, dashboard API, Telegram) ---
@@ -362,11 +446,11 @@ class RiskGovernor:
             self._save_rejected(ticket, reason)
             return GovernorDecision(False, reason, "heartbeat_lost", 3.0, 3.0)
 
-        # Breaker #1: Day down 1% -> pause all lanes till tomorrow
+        # Breaker #1: Effective daily loss >= limit -> pause all lanes (respecting explicit PAPER lift baseline)
         eq = self.get_equity()
-        daily_pnl = self.get_daily_pnl()
+        eff_daily_pnl = self.get_effective_daily_pnl()
         daily_loss_limit = float(self.settings["pause_at_daily_loss"])
-        daily_loss_pct = max(0.0, -daily_pnl / eq) if eq > 0 else 1.0
+        daily_loss_pct = max(0.0, -eff_daily_pnl / eq) if eq > 0 else 1.0
         if daily_loss_pct >= daily_loss_limit or self.db.get_meta("breaker_daily_loss", "0") == "1":
             self.db.set_meta("breaker_daily_loss", "1")
             reason = f"BLOCK: daily loss {daily_loss_pct*100:.2f}% >= {daily_loss_limit*100:.2f}% pause limit (Breaker #1)"
@@ -500,6 +584,10 @@ class RiskGovernor:
             pend_rows = conn.execute("SELECT lane, group_name, risk_pct FROM tickets WHERE status IN ('APPROVED', 'PENDING')").fetchall()
         eq = self.get_equity()
         daily_pnl = self.get_daily_pnl()
+        daily_loss_baseline = self.get_daily_loss_baseline()
+        eff_daily_pnl = daily_pnl - daily_loss_baseline
+        lift_count = self.get_daily_loss_lift_count()
+        daily_loss_halted = self.db.get_meta("breaker_daily_loss", "0") == "1"
         open_risk = sum(float(r["risk_pct"]) for r in pos_rows) + sum(float(r["risk_pct"]) for r in pend_rows)
         lanes = list(dict.fromkeys(["perp", "meme"] + list((self.settings.get("open_positions_max_by_lane") or {}).keys())))
         by_lane: Dict[str, Dict[str, Any]] = {}
@@ -522,6 +610,14 @@ class RiskGovernor:
             "daily_pnl_usd": round(daily_pnl, 2),
             "daily_loss_pct": round(max(0.0, -daily_pnl / eq) * 100.0, 4) if eq > 0 else 0.0,
             "daily_loss_cap_pct": round(float(self.settings["pause_at_daily_loss"]) * 100.0, 2),
+            "daily_loss_limit_pct": round(float(self.settings["pause_at_daily_loss"]) * 100.0, 2),
+            "daily_loss_halted": daily_loss_halted,
+            "daily_loss_baseline_usd": round(daily_loss_baseline, 4),
+            "effective_daily_pnl_usd": round(eff_daily_pnl, 4),
+            "effective_daily_loss_pct": round(max(0.0, -eff_daily_pnl / eq) * 100.0, 4) if eq > 0 else 0.0,
+            "daily_loss_lifted_today": lift_count > 0,
+            "daily_loss_lift_count_today": lift_count,
+            "can_lift_daily_loss": str(self.settings.get("mode", "PAPER")).upper() == "PAPER",
             "open_positions": len(pos_rows),
             "pending_tickets": len(pend_rows),
             "open_positions_max": int(self.settings["open_positions_max"]),

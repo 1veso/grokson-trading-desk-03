@@ -7,6 +7,7 @@ import re
 import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -19,7 +20,7 @@ DB_PATH = DATA_DIR / "desk.db"
 from governor import RiskGovernor
 from agents.monitor import MonitorAgent
 from agents.reporter import ReporterAgent
-from controls import ManualCloseError, build_go_live_guard, handle_control_go_live, handle_control_pause, manual_close_position
+from controls import ManualCloseError, build_go_live_guard, handle_control_go_live, handle_control_lift_daily_loss, handle_control_pause, manual_close_position
 from payouts import execute_payout, get_payout_status
 import tax
 
@@ -345,7 +346,10 @@ def build_live_state() -> Dict[str, Any]:
 
         closed_rows = conn.execute(
             """
-            SELECT id, symbol, lane, opened_at, closed_at, net_pnl_usd, slippage_usd, exit_reason
+            SELECT id, ticket_id, symbol, lane, venue, side, opened_at, closed_at,
+                   entry_price, exit_price, stop_price, target_price, r_unit, qty,
+                   notional_usd, risk_usd, bars_held, max_bars,
+                   gross_pnl_usd, fees_usd, funding_usd, slippage_usd, net_pnl_usd, exit_reason
             FROM positions
             WHERE status = 'CLOSED'
             ORDER BY closed_at ASC
@@ -521,9 +525,94 @@ def build_live_state() -> Dict[str, Any]:
         "last_tick_ts": float(monitor_telemetry.get("last_tick_ts") or 0.0),
         "last_tick_duration_s": round(float(monitor_telemetry.get("last_tick_duration_s") or 0.0), 3),
     }
-    realized_daily_pnl = float(meta.get("daily_pnl_usd", "0.0"))
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    daily_date_utc = str(meta.get("daily_date_utc", "") or "")
+    realized_daily_pnl = float(meta.get("daily_pnl_usd", "0.0") or 0.0) if (not daily_date_utc or daily_date_utc == today_utc) else 0.0
+    override_day = str(meta.get("daily_loss_override_day", "") or "")
+    daily_loss_baseline_usd = float(meta.get("daily_loss_baseline_usd", "0.0") or 0.0) if override_day == today_utc else 0.0
+    daily_loss_lift_count_today = int(meta.get("daily_loss_lift_count", "0") or 0) if override_day == today_utc else 0
+    daily_loss_last_lifted_ts = float(meta.get("daily_loss_last_lifted_ts", "0.0") or 0.0) if override_day == today_utc else 0.0
+    effective_daily_pnl = round(realized_daily_pnl - daily_loss_baseline_usd, 4)
+    daily_loss_limit_pct = round(float(settings.get("pause_at_daily_loss", 0.01)) * 100.0, 2)
+    daily_loss_pct = round(max(0.0, -realized_daily_pnl / realized_equity) * 100.0, 4) if realized_equity > 0 else 0.0
+    effective_daily_loss_pct = round(max(0.0, -effective_daily_pnl / realized_equity) * 100.0, 4) if realized_equity > 0 else 0.0
+    daily_loss_halted = meta.get("breaker_daily_loss", "0") == "1"
     daily_pnl = round(realized_daily_pnl + total_unrealized_pnl, 4)
     daily_pnl_pct = round((daily_pnl / start_equity) * 100.0, 4) if start_equity > 0 else 0.0
+
+    recent_closed_trades: List[Dict[str, Any]] = []
+    for cr in reversed(closed_rows[-20:]):
+        r_unit_c = float(cr["r_unit"] or 0.0)
+        entry_c = float(cr["entry_price"] or 0.0)
+        exit_c = float(cr["exit_price"] or entry_c)
+        side_c = str(cr["side"] or "LONG").upper()
+        risk_c = float(cr["risk_usd"] or 0.0)
+        net_c = float(cr["net_pnl_usd"] or 0.0)
+        if risk_c > 0:
+            r_mult_c = net_c / risk_c
+        elif r_unit_c > 0:
+            r_mult_c = ((entry_c - exit_c) / r_unit_c) if side_c == "SHORT" else ((exit_c - entry_c) / r_unit_c)
+        else:
+            r_mult_c = 0.0
+        lane_c = str(cr["lane"] or "perp").lower()
+        recent_closed_trades.append({
+            "id": cr["id"],
+            "ticket_id": cr["ticket_id"],
+            "symbol": cr["symbol"],
+            "lane": lane_c,
+            "venue": cr["venue"],
+            "side": side_c,
+            "opened_at": float(cr["opened_at"] or 0.0),
+            "closed_at": float(cr["closed_at"] or 0.0),
+            "entry_price": round(entry_c, 6),
+            "exit_price": round(exit_c, 6),
+            "stop_price": round(float(cr["stop_price"] or 0.0), 6),
+            "target_price": round(float(cr["target_price"] or 0.0), 6),
+            "qty": round(float(cr["qty"] or 0.0), 6),
+            "notional_usd": round(float(cr["notional_usd"] or 0.0), 2),
+            "risk_usd": round(risk_c, 2),
+            "gross_pnl_usd": round(float(cr["gross_pnl_usd"] or 0.0), 4),
+            "fees_usd": round(float(cr["fees_usd"] or 0.0), 4),
+            "funding_usd": round(float(cr["funding_usd"] or 0.0), 4),
+            "slippage_usd": round(float(cr["slippage_usd"] or 0.0), 4),
+            "net_pnl_usd": round(net_c, 4),
+            "r_multiple": round(r_mult_c, 3),
+            "bars_held": int(cr["bars_held"] or 0),
+            "max_bars": int(cr["max_bars"] or 12),
+            "exit_reason": str(cr["exit_reason"] or "CLOSED"),
+            "tax_bucket": "§ 20 EStG (Termingeschäft)" if lane_c == "perp" else "§ 23 EStG (Private Spot)",
+        })
+
+    scout_cfg = settings.get("scout") or {}
+    pexit_cfg = settings.get("perp_exit") or {}
+    opt_cfg = settings.get("optional_entry_filters") or {}
+    strategy_config = {
+        "name": "G1 Hybrid (15m L:BO / S:Pullback + Closed 1h Gate)",
+        "mode": mode,
+        "timeframe": str(scout_cfg.get("perp_timeframe", "15m")),
+        "preceding_bars": int(scout_cfg.get("preceding_bars", 20)),
+        "time_bars": int(scout_cfg.get("time_bars", 16)),
+        "atr_stop_mult": float(scout_cfg.get("perp_atr_stop_mult", 1.5)),
+        "stop_min_pct": round(float(scout_cfg.get("perp_stop_min_pct", 0.01)) * 100.0, 2),
+        "stop_max_pct": round(float(scout_cfg.get("perp_stop_max_pct", 0.03)) * 100.0, 2),
+        "use_short_pullback_ema": bool(opt_cfg.get("use_short_pullback_ema", True)),
+        "short_pullback_ema_period": int(scout_cfg.get("short_pullback_ema_period", 20)),
+        "use_btc_htf_trend_gate": bool(opt_cfg.get("use_btc_htf_trend_gate", True)),
+        "htf_timeframe": str(scout_cfg.get("htf_timeframe", "1h")),
+        "hl_taker_fee_bp": float(settings.get("hl_taker_fee_bp", 4.5)),
+        "meme_stop_pct": round(float(scout_cfg.get("meme_stop_pct", 0.08)) * 100.0, 2),
+        "max_same_side_perps": int(settings.get("max_same_side_perps", 0)),
+        "pause_at_daily_loss_pct": daily_loss_limit_pct,
+        "use_midway_risk_reduction": bool(pexit_cfg.get("use_midway_risk_reduction", True)),
+        "midway_reduce_r": float(pexit_cfg.get("midway_reduce_r", 0.65)),
+        "midway_stop_r": float(pexit_cfg.get("midway_stop_r", -0.35)),
+        "use_failed_breakout_exit": bool(pexit_cfg.get("use_failed_breakout_exit", False)),
+        "use_early_stall_exit": bool(pexit_cfg.get("use_early_stall_exit", False)),
+        "breakeven_r": float(pexit_cfg.get("breakeven_r", 1.0)),
+        "trail_activation_r": float(pexit_cfg.get("trail_activation_r", 1.4)),
+        "partial_r": float(pexit_cfg.get("partial_r", 2.0)),
+        "runner_trail_r": float(pexit_cfg.get("runner_trail_r", 0.45)),
+    }
 
     # Equity curve: start -> closed trade realized steps -> live MTM point
     equity_curve: List[Dict[str, Any]] = []
@@ -643,8 +732,21 @@ def build_live_state() -> Dict[str, Any]:
         "start_equity": start_equity,
         "daily_pnl": daily_pnl,
         "realized_daily_pnl": round(realized_daily_pnl, 4),
+        "effective_daily_pnl": effective_daily_pnl,
         "unrealized_pnl": round(total_unrealized_pnl, 4),
         "daily_pnl_pct": daily_pnl_pct,
+        "daily_loss_halted": daily_loss_halted,
+        "daily_loss_pct": daily_loss_pct,
+        "effective_daily_loss_pct": effective_daily_loss_pct,
+        "daily_loss_limit_pct": daily_loss_limit_pct,
+        "daily_loss_lifted_today": daily_loss_lift_count_today > 0,
+        "daily_loss_lift_count_today": daily_loss_lift_count_today,
+        "daily_loss_baseline_usd": round(daily_loss_baseline_usd, 4),
+        "daily_loss_last_lifted_ts": daily_loss_last_lifted_ts,
+        "halt_reason": ("Daily loss limit reached (" + f"{effective_daily_loss_pct:.2f}% >= {daily_loss_limit_pct:.2f}%" + ")") if daily_loss_halted else ("Kill switch engaged" if kill_switch else None),
+        "can_lift_daily_loss": mode == "PAPER",
+        "strategy_config": strategy_config,
+        "recent_closed_trades": recent_closed_trades,
         "open_risk_pct": round(total_open_risk_pct * 100.0, 4),
         "total_open_risk_cap_pct": round(float(settings.get("total_open_risk_cap", 0.0075)) * 100.0, 4),
         "peak_open_risk_pct": round(float(meta.get("peak_open_risk_pct", "0.0") or 0.0), 4),
@@ -842,7 +944,7 @@ class DeskHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/status":
-            db = DeskDB()
+            db = DeskDB(DB_PATH)
             settings = load_settings()
             gov = RiskGovernor(db, settings)
             rep = ReporterAgent(db, gov, settings)
@@ -877,7 +979,7 @@ class DeskHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        db = DeskDB()
+        db = DeskDB(DB_PATH)
         settings = load_settings()
         gov = RiskGovernor(db, settings)
 
@@ -918,6 +1020,16 @@ class DeskHandler(BaseHTTPRequestHandler):
             gov.clear_kill()
             self._send_json({"ok": True, "killed": False})
             return
+        if parsed.path in ("/api/control/lift-daily-loss", "/api/control/lift_daily_loss"):
+            try:
+                body = self._read_json_body()
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+            status_code, res = handle_control_lift_daily_loss(db, gov, body.get("ack"))
+            self._send_json(res, status_code)
+            return
+
         if parsed.path == "/api/control/pause":
             try:
                 body = self._read_json_body()

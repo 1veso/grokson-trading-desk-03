@@ -1574,6 +1574,404 @@
     .tax-kpis { grid-template-columns: 1fr; }
     .tax-bucket-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: 10px; }
   }
+
+  /* ==================== INTERACTIVE POPUP MODALS & DAILY LOSS LIFT ==================== */
+  .clickable-risk {
+    cursor: pointer;
+    position: relative;
+    transition: border-color .18s ease, box-shadow .18s ease, transform .1s ease;
+    border-radius: 4px;
+    padding: 4px 8px;
+    margin: -4px -8px;
+    border: 1px solid transparent;
+  }
+  .clickable-risk:hover {
+    border-color: rgba(0, 246, 255, 0.45);
+    background: rgba(0, 246, 255, 0.06);
+  }
+  .clickable-risk.risk-halted {
+    border-color: rgba(255, 31, 143, 0.85);
+    background: rgba(255, 31, 143, 0.14);
+    box-shadow: 0 0 18px rgba(255, 31, 143, 0.35), inset 0 0 12px rgba(255, 31, 143, 0.18);
+    animation: riskBannerPulse 1.4s ease-in-out infinite alternate;
+  }
+  .risk-cta-pill {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-family: var(--font-display);
+    font-size: 8.5px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    vertical-align: middle;
+    border: 1px solid rgba(0, 246, 255, 0.35);
+    color: var(--cyan);
+    background: rgba(0, 246, 255, 0.08);
+  }
+  .risk-cta-pill.halted {
+    border-color: #ff4fa8;
+    color: #fff;
+    background: rgba(255, 31, 143, 0.45);
+    text-shadow: 0 0 8px rgba(255, 31, 143, 0.9);
+  }
+  .risk-cta-pill.lifted {
+    border-color: rgba(255, 184, 77, 0.65);
+    color: #ffd080;
+    background: rgba(255, 184, 77, 0.14);
+  }
+  .daily-loss-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 1px solid rgba(255, 31, 143, 0.85);
+    background: linear-gradient(90deg, rgba(255, 31, 143, 0.22), rgba(255, 120, 40, 0.14), rgba(14, 18, 36, 0.92));
+    box-shadow: 0 0 22px rgba(255, 31, 143, 0.32), inset 0 0 14px rgba(255, 31, 143, 0.16);
+    animation: riskBannerPulse 1.5s ease-in-out infinite alternate;
+    touch-action: manipulation;
+  }
+  .daily-loss-banner:active { transform: scale(0.99); }
+  .dlb-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .dlb-dot {
+    width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+    background: #ff2a8a; box-shadow: 0 0 12px #ff2a8a;
+  }
+  .dlb-title {
+    font-family: var(--font-display); font-size: 11.5px; font-weight: 800;
+    letter-spacing: 1.4px; color: #fff; text-shadow: 0 0 10px rgba(255, 31, 143, 0.85);
+  }
+  .dlb-sub { font-family: var(--font-mono); font-size: 10.5px; color: #ffd4ea; margin-top: 2px; }
+  .dlb-cta {
+    font-family: var(--font-display); font-size: 10.5px; font-weight: 800; letter-spacing: 1.4px;
+    padding: 7px 14px; border-radius: 4px; color: #fff; white-space: nowrap;
+    border: 1px solid #ff7ac0; background: rgba(255, 31, 143, 0.38);
+    box-shadow: 0 0 14px rgba(255, 31, 143, 0.55);
+  }
+  @keyframes riskBannerPulse {
+    from { box-shadow: 0 0 14px rgba(255, 31, 143, 0.28), inset 0 0 10px rgba(255, 31, 143, 0.14); }
+    to   { box-shadow: 0 0 28px rgba(255, 31, 143, 0.65), inset 0 0 18px rgba(255, 31, 143, 0.28); }
+  }
+  .brk-chip.brk-clickable {
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform .1s ease, box-shadow .18s ease, border-color .18s ease;
+  }
+  .brk-chip.brk-clickable:hover {
+    border-color: var(--cyan);
+    box-shadow: 0 0 12px rgba(0, 246, 255, 0.4);
+  }
+  .brk-chip.brk-clickable.tripped {
+    border-color: #ff4fa8;
+    box-shadow: 0 0 14px rgba(255, 31, 143, 0.6);
+    animation: closePulse 1.1s ease-in-out infinite alternate;
+  }
+  .btn-strategy {
+    border-color: rgba(168, 117, 255, 0.7) !important;
+    color: #d6beff !important;
+    background: rgba(168, 117, 255, 0.1) !important;
+  }
+  .btn-strategy:hover {
+    background: rgba(168, 117, 255, 0.22) !important;
+    box-shadow: 0 0 14px rgba(168, 117, 255, 0.45);
+  }
+  .pos-hdr-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .btn-mini {
+    font-size: 9px !important;
+    padding: 4px 9px !important;
+    min-height: 26px !important;
+    letter-spacing: 1px !important;
+  }
+  .pos-card.pos-clickable {
+    cursor: pointer;
+    transition: border-color .16s ease, box-shadow .16s ease, transform .1s ease;
+  }
+  .pos-card.pos-clickable:hover {
+    border-color: rgba(0, 246, 255, 0.55);
+    box-shadow: 0 0 16px rgba(0, 246, 255, 0.18);
+  }
+  .tax-row-clickable {
+    cursor: pointer;
+    transition: background .14s ease;
+  }
+  .tax-row-clickable:hover {
+    background: rgba(0, 246, 255, 0.09);
+  }
+
+  /* Unified Dark-Mode Terminal Modal */
+  .hud-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9990;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    background: rgba(3, 6, 16, 0.82);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  .hud-modal-backdrop.open {
+    display: flex;
+    animation: modalFadeIn 0.16s ease-out;
+  }
+  @keyframes modalFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .hud-modal {
+    width: 100%;
+    max-width: 540px;
+    max-height: 88vh;
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(180deg, rgba(11, 18, 38, 0.98), rgba(6, 10, 24, 0.99));
+    border: 1px solid rgba(0, 246, 255, 0.55);
+    border-radius: 8px;
+    box-shadow: 0 0 36px rgba(0, 246, 255, 0.25), 0 18px 48px rgba(0, 0, 0, 0.72);
+    overflow: hidden;
+    animation: modalPopIn 0.18s cubic-bezier(0.22, 1.25, 0.36, 1);
+  }
+  .hud-modal.tone-pink {
+    border-color: rgba(255, 31, 143, 0.78);
+    box-shadow: 0 0 36px rgba(255, 31, 143, 0.28), 0 18px 48px rgba(0, 0, 0, 0.76);
+  }
+  .hud-modal.tone-emerald {
+    border-color: rgba(0, 255, 157, 0.65);
+    box-shadow: 0 0 34px rgba(0, 255, 157, 0.22), 0 18px 48px rgba(0, 0, 0, 0.74);
+  }
+  .hud-modal.tone-violet {
+    border-color: rgba(168, 117, 255, 0.72);
+    box-shadow: 0 0 34px rgba(168, 117, 255, 0.26), 0 18px 48px rgba(0, 0, 0, 0.74);
+  }
+  @keyframes modalPopIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .hud-modal-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    border-bottom: 1px solid rgba(0, 246, 255, 0.18);
+    background: rgba(0, 246, 255, 0.05);
+  }
+  .hud-modal.tone-pink .hud-modal-hdr {
+    border-bottom-color: rgba(255, 31, 143, 0.28);
+    background: rgba(255, 31, 143, 0.08);
+  }
+  .hud-modal-title {
+    font-family: var(--font-display);
+    font-size: 12.5px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+    color: var(--white-neon);
+    text-shadow: 0 0 10px rgba(0, 246, 255, 0.45);
+  }
+  .hud-modal.tone-pink .hud-modal-title {
+    text-shadow: 0 0 10px rgba(255, 31, 143, 0.65);
+  }
+  .hud-modal-close {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: var(--text-main);
+    border-radius: 4px;
+    width: 32px;
+    height: 32px;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+    touch-action: manipulation;
+  }
+  .hud-modal-close:hover {
+    border-color: var(--cyan);
+    color: var(--cyan);
+  }
+  .hud-modal-body {
+    padding: 14px 16px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-main);
+  }
+  .hud-modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 12px 16px;
+    border-top: 1px solid rgba(0, 246, 255, 0.16);
+    background: rgba(4, 8, 20, 0.72);
+    flex-wrap: wrap;
+  }
+  .hud-modal-kv-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .hud-modal-kv {
+    background: rgba(7, 13, 28, 0.8);
+    border: 1px solid rgba(0, 246, 255, 0.18);
+    border-radius: 5px;
+    padding: 8px 10px;
+  }
+  .hud-modal-kv-lbl {
+    font-size: 9px;
+    letter-spacing: 0.9px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+  }
+  .hud-modal-kv-val {
+    font-size: 12.5px;
+    font-weight: 800;
+    margin-top: 3px;
+    color: var(--white-neon);
+    word-break: break-word;
+  }
+  .hud-modal-kv-val.pos { color: var(--emerald, #00ff9d); }
+  .hud-modal-kv-val.neg { color: #ff5ca8; }
+  .hud-modal-kv-val.warn { color: #ffc766; }
+  .hud-modal-notice {
+    border-radius: 5px;
+    padding: 10px 12px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    border: 1px solid rgba(0, 246, 255, 0.3);
+    background: rgba(0, 246, 255, 0.07);
+    color: #d7f7ff;
+  }
+  .hud-modal-notice.warn {
+    border-color: rgba(255, 184, 77, 0.55);
+    background: rgba(255, 184, 77, 0.1);
+    color: #ffe2b3;
+  }
+  .hud-modal-notice.danger {
+    border-color: rgba(255, 31, 143, 0.6);
+    background: rgba(255, 31, 143, 0.12);
+    color: #ffd6eb;
+  }
+  .hud-modal-ack {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 184, 77, 0.45);
+    background: rgba(255, 184, 77, 0.08);
+    cursor: pointer;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: #fff2db;
+    touch-action: manipulation;
+  }
+  .hud-modal-ack input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    accent-color: #ff2a8a;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .hud-modal-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 240px;
+    overflow-y: auto;
+  }
+  .hud-modal-list-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    background: rgba(7, 13, 28, 0.78);
+    border: 1px solid rgba(0, 246, 255, 0.16);
+    font-size: 11.5px;
+  }
+  .hud-modal-list-row.clickable {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .hud-modal-list-row.clickable:hover {
+    border-color: rgba(0, 246, 255, 0.55);
+    background: rgba(0, 246, 255, 0.08);
+  }
+  .hud-modal-btn {
+    font-family: var(--font-display);
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 1.3px;
+    padding: 9px 16px;
+    min-height: 38px;
+    border-radius: 4px;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform .08s ease, background .15s ease, box-shadow .15s ease;
+  }
+  .hud-modal-btn:active:not(:disabled) { transform: scale(0.97); }
+  .hud-modal-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .hud-modal-btn-cancel {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: var(--text-main);
+  }
+  .hud-modal-btn-cancel:hover:not(:disabled) { border-color: var(--cyan); color: var(--cyan); }
+  .hud-modal-btn-primary {
+    background: rgba(0, 246, 255, 0.16);
+    border: 1px solid rgba(0, 246, 255, 0.75);
+    color: var(--white-neon);
+    box-shadow: 0 0 14px rgba(0, 246, 255, 0.3);
+  }
+  .hud-modal-btn-primary:hover:not(:disabled) { background: rgba(0, 246, 255, 0.28); }
+  .hud-modal-btn-danger {
+    background: rgba(255, 31, 143, 0.26);
+    border: 1px solid #ff4fa8;
+    color: #fff;
+    box-shadow: 0 0 16px rgba(255, 31, 143, 0.42);
+  }
+  .hud-modal-btn-danger:hover:not(:disabled) { background: rgba(255, 31, 143, 0.42); }
+  .edge-tag {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 3px;
+    font-family: var(--font-display);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.9px;
+  }
+  .edge-on {
+    color: var(--emerald, #00ff9d);
+    border: 1px solid rgba(0, 255, 157, 0.55);
+    background: rgba(0, 255, 157, 0.1);
+  }
+  .edge-off {
+    color: var(--text-muted);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.04);
+  }
+  @media (max-width: 600px) {
+    .hud-modal-kv-grid { grid-template-columns: 1fr; }
+    .hud-modal-footer { flex-direction: column-reverse; align-items: stretch; }
+    .hud-modal-btn { width: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -1602,8 +2000,8 @@
         <div class="metric-lbl">LIVE EQUITY (MTM)</div>
         <div id="equityVal" class="metric-val">$10,000.00</div>
       </div>
-      <div class="metric-box">
-        <div class="metric-lbl">DAILY P&amp;L</div>
+      <div id="dailyPnlBox" class="metric-box clickable-risk" role="button" tabindex="0" title="Tap to inspect or lift Daily Loss Limit">
+        <div class="metric-lbl">DAILY P&amp;L <span id="dailyLossBadge" class="risk-cta-pill">LIMIT</span></div>
         <div id="dailyPnlVal" class="metric-val">$0.00</div>
         <div id="dailyPnlSub" class="metric-sub">0.00% | UNRL $0.00</div>
       </div>
@@ -1624,11 +2022,23 @@
         <div id="cetClock" class="clock-time">--:--:--</div>
         <div class="clock-zone">EUROPE / BERLIN CET</div>
       </div>
+      <button id="btnStrategy" class="hud-btn btn-strategy" title="Inspect active G1 Hybrid strategy &amp; edges">STRATEGY</button>
       <button id="btnPause" class="hud-btn" title="Pause all lanes (stops stay armed)">PAUSE ALL</button>
       <button id="btnResume" class="hud-btn" title="Resume all lanes">RESUME</button>
       <button id="btnKill" class="hud-btn btn-kill" title="2-click safety armed kill switch">KILL SWITCH</button>
     </div>
   </header>
+
+  <div id="dailyLossBanner" class="daily-loss-banner" role="button" tabindex="0" style="display:none;">
+    <div class="dlb-left">
+      <span class="dlb-dot"></span>
+      <div>
+        <div id="dlbTitle" class="dlb-title">DAILY LOSS LIMIT REACHED // ENTRIES HALTED</div>
+        <div id="dlbSub" class="dlb-sub">Tap to review P&amp;L and acknowledge lift for PAPER testing.</div>
+      </div>
+    </div>
+    <div class="dlb-cta">TAP TO LIFT</div>
+  </div>
 
   <!-- ROW 2: CENTER TACTICAL COMMAND CORE -->
   <main class="main-grid">
@@ -1648,7 +2058,11 @@
       <div id="posPanel" class="hud-panel pos-panel">
         <div class="panel-hdr">
           <div class="panel-title"><span class="dot pink"></span>ACTIVE POSITIONS // TACTICAL LOCK-ON</div>
-          <div id="posMeta" class="panel-meta">0 / 3 SLOTS ARMED</div>
+          <div class="pos-hdr-right">
+            <div id="posMeta" class="panel-meta">0 / 3 SLOTS ARMED</div>
+            <button id="btnClosedTrades" type="button" class="hud-btn btn-mini" title="Inspect recent closed trades">CLOSED (0)</button>
+            <button id="btnFlattenAll" type="button" class="hud-btn btn-mini btn-kill" title="Close all open positions" disabled>FLATTEN ALL</button>
+          </div>
         </div>
         <div id="posList" class="pos-list"></div>
       </div>
@@ -1934,6 +2348,18 @@
       <div id="ribbonTrack" class="ribbon-track">INITIALIZING GROKSON NODE-03 TELEMETRY LINK...</div>
     </div>
   </footer>
+</div>
+
+<!-- UNIFIED INTERACTIVE MODAL SYSTEM -->
+<div id="hudModalBackdrop" class="hud-modal-backdrop" aria-hidden="true">
+  <div id="hudModal" class="hud-modal" role="dialog" aria-modal="true" aria-labelledby="hudModalTitle">
+    <div class="hud-modal-hdr">
+      <div id="hudModalTitle" class="hud-modal-title">TERMINAL DIALOG</div>
+      <button id="hudModalClose" type="button" class="hud-modal-close" aria-label="Close popup">&times;</button>
+    </div>
+    <div id="hudModalBody" class="hud-modal-body"></div>
+    <div id="hudModalFooter" class="hud-modal-footer"></div>
+  </div>
 </div>
 
 <script>
@@ -3324,6 +3750,38 @@
     $("dailyPnlSub").textContent =
       (st.daily_pnl_pct >= 0 ? "+" : "") + st.daily_pnl_pct.toFixed(2) + "% | UNRL " + fmtUsd(st.unrealized_pnl, true);
 
+    // Daily Loss Limit interactive pill & halt banner
+    const dlHalted = Boolean(st.daily_loss_halted);
+    const dlLifts = Number(st.daily_loss_lift_count_today || 0);
+    const dlLim = Number(st.daily_loss_limit_pct || 1.0);
+    const dlBox = $("dailyPnlBox");
+    const dlBadge = $("dailyLossBadge");
+    const dlBanner = $("dailyLossBanner");
+    if (dlBox) dlBox.classList.toggle("risk-halted", dlHalted);
+    if (dlBadge) {
+      if (dlHalted) {
+        dlBadge.textContent = "TAP TO LIFT";
+        dlBadge.className = "risk-cta-pill halted";
+      } else if (dlLifts > 0) {
+        dlBadge.textContent = "LIFTED x" + dlLifts;
+        dlBadge.className = "risk-cta-pill lifted";
+      } else {
+        dlBadge.textContent = "LIMIT " + dlLim.toFixed(1) + "%";
+        dlBadge.className = "risk-cta-pill";
+      }
+    }
+    if (dlBanner) {
+      dlBanner.style.display = dlHalted ? "flex" : "none";
+      if (dlHalted) {
+        $("dlbTitle").textContent = "DAILY LOSS LIMIT HIT (" + dlLim.toFixed(1) + "%) // ENTRIES HALTED";
+        $("dlbSub").textContent =
+          "Realized today: " + fmtUsd(st.realized_daily_pnl || 0, true) +
+          " (" + Number(st.daily_loss_pct || 0).toFixed(2) + "%)" +
+          (dlLifts > 0 ? " | Lifted " + dlLifts + "x today" : "") +
+          " — tap to acknowledge & lift in PAPER mode.";
+      }
+    }
+
     $("riskVal").textContent = st.open_risk_pct.toFixed(2) + "% / " + st.total_open_risk_cap_pct.toFixed(2) + "%";
     $("riskSub").textContent = "PEAK " + st.peak_open_risk_pct.toFixed(2) + "% | MAX " + st.open_positions_max;
 
@@ -3343,7 +3801,10 @@
 
     // Active Positions Cards
     const pos = st.positions || [];
+    const closedList = st.recent_closed_trades || [];
     $("posMeta").textContent = pos.length + " / " + st.open_positions_max + " SLOTS ARMED";
+    if ($("btnFlattenAll")) $("btnFlattenAll").disabled = pos.length === 0;
+    if ($("btnClosedTrades")) $("btnClosedTrades").textContent = "CLOSED (" + (st.closed_trades_count ?? closedList.length) + ")";
     const posList = $("posList");
     if (!pos.length) {
       posList.innerHTML = `
@@ -3360,7 +3821,7 @@
         const isPos = p.unrealized_pnl >= 0;
         const cls = isPos ? "pos" : "neg";
         return `
-          <div class="pos-card ${isPos ? "" : "neg-card"}">
+          <div class="pos-card pos-clickable ${isPos ? "" : "neg-card"}" data-pos-id="${escAttr(p.id)}" title="Tap for full position details">
             <div class="pos-top">
               <div class="pos-id">
                 <span class="pos-side">${p.side}</span>
@@ -3403,9 +3864,11 @@
     const activeBrks = brks.filter(b => b.active).length;
     const okAgents = (st.agents || []).filter(a => a.status === "OK").length;
     $("radarMeta").textContent = okAgents + "/8 ONLINE | " + (activeBrks ? activeBrks + " BREAKER TRIPPED" : "8/8 BREAKERS CLEAR");
-    $("breakersStrip").innerHTML = brks.map(b =>
-      `<div class="brk-chip ${b.active ? "tripped" : ""}">${b.label}: ${b.active ? "TRIP" : "OK"}</div>`
-    ).join("");
+    $("breakersStrip").innerHTML = brks.map(b => {
+      const isDl = b.id === "daily_loss";
+      const suffix = b.active ? (isDl ? "TRIP · TAP TO LIFT" : "TRIP") : "OK";
+      return `<div class="brk-chip ${b.active ? "tripped" : ""} ${isDl ? "brk-clickable" : ""}" ${isDl ? 'data-breaker-id="daily_loss" role="button" tabindex="0" title="Tap to inspect or lift Daily Loss Limit"' : ""}>${b.label}: ${suffix}</div>`;
+    }).join("");
 
     // Solana 20s Meme Telemetry
     const mt = st.meme_tripwires || {};
@@ -3636,7 +4099,7 @@
           const netCls = Number(r.net_pnl_eur || 0) >= 0 ? "verdict-pass" : "verdict-block";
           const dVal = Number(r.tax_delta_eur || 0);
           const dColor = dVal > 0 ? "#ff6ec7" : dVal < 0 ? "var(--emerald, #00ff9d)" : "var(--text-muted)";
-          return `<tr><td>${fmtCetTime(r.closed_at)}</td><td style="font-weight:800; color:var(--cyan);">${escHtml(r.symbol)}</td><td>${bLbl}</td><td>${escHtml(r.event_kind)}</td><td><span class="${netCls}">${fmtEur(r.net_pnl_eur, true)}</span></td><td style="font-weight:800; color:${dColor};">${fmtEur(dVal, true)}</td></tr>`;
+          return `<tr class="tax-row-clickable" data-tax-pos="${escAttr(r.position_id || "")}" data-tax-sym="${escAttr(r.symbol || "")}" data-tax-ts="${escAttr(r.closed_at || 0)}" title="Tap for closed trade details"><td>${fmtCetTime(r.closed_at)}</td><td style="font-weight:800; color:var(--cyan);">${escHtml(r.symbol)}</td><td>${bLbl}</td><td>${escHtml(r.event_kind)}</td><td><span class="${netCls}">${fmtEur(r.net_pnl_eur, true)}</span></td><td style="font-weight:800; color:${dColor};">${fmtEur(dVal, true)}</td></tr>`;
         }).join("");
       }
     }
@@ -3901,39 +4364,557 @@
     armedCloseId = null; armedCloseUntil = 0;
     document.querySelectorAll(".pos-close-btn.armed").forEach(b => { b.classList.remove("armed"); b.textContent = "CLOSE NOW"; });
   }
-  document.addEventListener("click", async (e) => {
-    const btn = e.target.closest && e.target.closest(".pos-close-btn");
-    if (!btn) return;
-    e.preventDefault();
-    const id = btn.dataset.closeId;
-    if (closingId) return;
-    if (armedCloseId === id && Date.now() < armedCloseUntil) {
-      clearTimeout(armTimer); armedCloseId = null; armedCloseUntil = 0; closingId = id;
-      btn.classList.remove("armed"); btn.classList.add("busy"); btn.textContent = "CLOSING...";
-      haptic("confirm");
-      try {
-        const res = await fetch(`/api/positions/${encodeURIComponent(id)}/close`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-        const j = await res.json().catch(() => ({}));
-        if (res.ok && j.ok) {
-          showToast(`CLOSED ${j.side} ${j.symbol} @ ${fmtPx(j.exit_price)} // NET ${fmtUsd(j.net_pnl_usd, true)}`, Number(j.net_pnl_usd) < 0);
-        } else {
-          showToast(`CLOSE FAILED: ${j.error || res.status}`, true);
+  // ==================== UNIFIED INTERACTIVE POPUP MODAL ENGINE ====================
+  function escModal(v) {
+    return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function fmtCetDateTime(tsSec) {
+    if (!tsSec || tsSec <= 0) return "--";
+    try {
+      return new Intl.DateTimeFormat("de-DE", {
+        timeZone: "Europe/Berlin",
+        month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+      }).format(new Date(tsSec * 1000)) + " CET";
+    } catch (_) {
+      return fmtCetTime(tsSec);
+    }
+  }
+  function closeHudModal() {
+    const bd = $("hudModalBackdrop");
+    if (!bd) return;
+    bd.classList.remove("open");
+    bd.setAttribute("aria-hidden", "true");
+    $("hudModalBody").innerHTML = "";
+    $("hudModalFooter").innerHTML = "";
+  }
+  function openHudModal({ title, tone = "cyan", bodyHtml = "", footerHtml = "", onMount = null }) {
+    const bd = $("hudModalBackdrop");
+    const box = $("hudModal");
+    if (!bd || !box) return;
+    box.className = "hud-modal" + (tone && tone !== "cyan" ? " tone-" + tone : "");
+    $("hudModalTitle").textContent = title || "TERMINAL DIALOG";
+    $("hudModalBody").innerHTML = bodyHtml;
+    $("hudModalFooter").innerHTML = footerHtml;
+    bd.classList.add("open");
+    bd.setAttribute("aria-hidden", "false");
+    if (typeof onMount === "function") onMount(box);
+  }
+  $("hudModalClose").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+  $("hudModalBackdrop").addEventListener("click", (e) => {
+    if (e.target === $("hudModalBackdrop")) { haptic("tap"); closeHudModal(); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("hudModalBackdrop").classList.contains("open")) {
+      closeHudModal();
+    }
+  });
+
+  // 1. LIFT DAILY LOSS LIMIT / RISK HALT POPUP
+  function openDailyLossModal() {
+    const st = liveState || {};
+    const mode = String(st.mode || "PAPER").toUpperCase();
+    const isPaper = mode === "PAPER";
+    const halted = Boolean(st.daily_loss_halted);
+    const realPnl = Number(st.realized_daily_pnl || 0);
+    const effPnl = Number(st.effective_daily_pnl ?? realPnl);
+    const lossPct = Number(st.daily_loss_pct || 0);
+    const effLossPct = Number(st.effective_daily_loss_pct || 0);
+    const limPct = Number(st.daily_loss_limit_pct || 1.0);
+    const lifts = Number(st.daily_loss_lift_count_today || 0);
+    const baseUsd = Number(st.daily_loss_baseline_usd || 0);
+    const haltReason = st.halt_reason || (halted ? "Daily loss limit reached" : "No active daily loss halt");
+
+    const noticeHtml = isPaper
+      ? `<div class="hud-modal-notice warn">
+           <b>PAPER MODE ONLY:</b> Lifting resets today's Risk Governor loss baseline to your current realized P&amp;L (<b>${fmtUsd(realPnl, true)}</b>) so paper testing can continue immediately. Your displayed daily P&amp;L stays 100% truthful, and per-trade hard stops &amp; Cost Gate remain active. If another full ${limPct.toFixed(1)}% is lost, it will halt again and can be lifted again.
+         </div>`
+      : `<div class="hud-modal-notice danger">
+           <b>LIVE MODE LOCKED:</b> Daily loss limit lift is strictly disabled in LIVE mode to protect real capital.
+         </div>`;
+
+    const ackHtml = isPaper
+      ? `<label class="hud-modal-ack">
+           <input id="liftAckCheck" type="checkbox" />
+           <span>I acknowledge the current daily loss (${fmtUsd(realPnl, true)} / -${lossPct.toFixed(2)}%) and explicitly lift today's Risk Governor halt for PAPER testing.</span>
+         </label>`
+      : "";
+
+    openHudModal({
+      title: halted ? "DAILY LOSS LIMIT // ACKNOWLEDGE & LIFT" : "DAILY LOSS LIMIT // INSPECTOR",
+      tone: halted ? "pink" : "cyan",
+      bodyHtml: `
+        <div class="hud-modal-kv-grid">
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">UTC REALIZED DAILY P&amp;L</div>
+            <div class="hud-modal-kv-val ${realPnl >= 0 ? "pos" : "neg"}">${fmtUsd(realPnl, true)} (-${lossPct.toFixed(2)}%)</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">DAILY LOSS LIMIT</div>
+            <div class="hud-modal-kv-val warn">${limPct.toFixed(2)}% / DAY</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">HALT STATUS</div>
+            <div class="hud-modal-kv-val ${halted ? "neg" : "pos"}">${escModal(haltReason)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">LIFTS TODAY (UTC)</div>
+            <div class="hud-modal-kv-val">${lifts}x ${lifts > 0 ? "(BASE " + fmtUsd(baseUsd, true) + ")" : ""}</div>
+          </div>
+          ${lifts > 0 ? `
+          <div class="hud-modal-kv" style="grid-column: 1 / -1;">
+            <div class="hud-modal-kv-lbl">EFFECTIVE P&amp;L SINCE LAST LIFT</div>
+            <div class="hud-modal-kv-val ${effPnl >= 0 ? "pos" : "neg"}">${fmtUsd(effPnl, true)} (EFFECTIVE LOSS ${effLossPct.toFixed(2)}% / ${limPct.toFixed(2)}%)</div>
+          </div>` : ""}
+        </div>
+        ${noticeHtml}
+        ${ackHtml}
+      `,
+      footerHtml: `
+        <button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-cancel">CANCEL</button>
+        ${isPaper ? '<button id="modalBtnLift" type="button" class="hud-modal-btn hud-modal-btn-danger" disabled>ACKNOWLEDGE &amp; LIFT LIMIT</button>' : ""}
+      `,
+      onMount: () => {
+        $("modalBtnCancel").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+        const chk = $("liftAckCheck");
+        const liftBtn = $("modalBtnLift");
+        if (chk && liftBtn) {
+          chk.addEventListener("change", () => { liftBtn.disabled = !chk.checked; });
+          liftBtn.addEventListener("click", async () => {
+            if (!chk.checked) return;
+            liftBtn.disabled = true;
+            liftBtn.textContent = "LIFTING...";
+            haptic("confirm");
+            const { ok, data } = await postJson("/api/control/lift-daily-loss", { ack: true }, liftBtn);
+            if (ok) {
+              closeHudModal();
+              showToast("DAILY LOSS LIMIT LIFTED (#" + (data.daily_loss_lift_count_today || 1) + " TODAY) // READY TO TEST", false);
+              await pollState();
+            } else {
+              liftBtn.disabled = false;
+              liftBtn.textContent = "ACKNOWLEDGE & LIFT LIMIT";
+              showToast(data.error || "LIFT REJECTED", true);
+            }
+          });
         }
-      } catch (err) {
-        showToast("CLOSE FAILED: NETWORK", true);
-      } finally {
-        closingId = null;
-        try { await pollState(); } catch (_) {}
-      }
+      },
+    });
+  }
+
+  // 2. PAUSE / RESUME DESK CONFIRMATION POPUP
+  function openPauseResumeModal(action, sourceBtn, useControlEndpoint = false) {
+    const st = liveState || {};
+    const posCount = (st.positions || []).length;
+    const isPause = action === "pause" || action === "pause_all";
+    const title = isPause ? "CONFIRM PAUSE DESK" : "CONFIRM RESUME DESK";
+    const desc = isPause
+      ? "Pausing halts all new entries across PERP, SPOT, and MEME lanes. All existing open positions keep their hard stops ARMED."
+      : "Resuming re-enables scanning and new trade entries across active lanes (subject to Risk Governor &amp; Cost Gate).";
+
+    openHudModal({
+      title,
+      tone: isPause ? "pink" : "emerald",
+      bodyHtml: `
+        <div class="hud-modal-kv-grid">
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">MODE</div>
+            <div class="hud-modal-kv-val">${escModal(st.mode || "PAPER")}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">OPEN POSITIONS</div>
+            <div class="hud-modal-kv-val">${posCount} / ${st.open_positions_max ?? 8}</div>
+          </div>
+        </div>
+        <div class="hud-modal-notice ${isPause ? "warn" : ""}">${desc}</div>
+      `,
+      footerHtml: `
+        <button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-cancel">CANCEL</button>
+        <button id="modalBtnConfirmPR" type="button" class="hud-modal-btn ${isPause ? "hud-modal-btn-danger" : "hud-modal-btn-primary"}">${isPause ? "CONFIRM PAUSE" : "CONFIRM RESUME"}</button>
+      `,
+      onMount: () => {
+        $("modalBtnCancel").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+        $("modalBtnConfirmPR").addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          haptic(isPause ? "alert" : "confirm");
+          if (useControlEndpoint) {
+            const { ok, data } = await postJson("/api/control/pause", { action }, sourceBtn || btn);
+            closeHudModal();
+            showToast(ok ? ("CONTROL: " + action.toUpperCase() + " APPLIED") : (data.error || "CONTROL FAILED"), !ok || isPause);
+            await pollState();
+          } else {
+            closeHudModal();
+            await sendAction(action, sourceBtn || btn);
+          }
+        });
+      },
+    });
+  }
+
+  // 3. SINGLE POSITION CLOSE CONFIRMATION POPUP
+  function openClosePositionModal(id) {
+    const pos = ((liveState && liveState.positions) || []).find(p => String(p.id) === String(id));
+    if (!pos) return;
+    const isPos = Number(pos.unrealized_pnl || 0) >= 0;
+    openHudModal({
+      title: "CONFIRM CLOSE // " + pos.side + " " + pos.symbol,
+      tone: "pink",
+      bodyHtml: `
+        <div class="hud-modal-kv-grid">
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">POSITION</div>
+            <div class="hud-modal-kv-val">${escModal(pos.side)} ${escModal(pos.symbol)} (${escModal(String(pos.lane || "").toUpperCase())})</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">UNREALIZED P&amp;L</div>
+            <div class="hud-modal-kv-val ${isPos ? "pos" : "neg"}">${fmtUsd(pos.unrealized_pnl, true)} (${pos.r_multiple >= 0 ? "+" : ""}${Number(pos.r_multiple || 0).toFixed(2)}R)</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">SIZE / NOTIONAL</div>
+            <div class="hud-modal-kv-val">${fmtQty(pos.qty)} · ${fmtUsd(pos.notional_usd)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">ENTRY → MARK</div>
+            <div class="hud-modal-kv-val">${fmtPx(pos.entry_price)} → ${fmtPx(pos.mark_price)}</div>
+          </div>
+        </div>
+        <div class="hud-modal-notice danger">Immediately closes this position at live market price and records the realized P&amp;L in the ledger.</div>
+      `,
+      footerHtml: `
+        <button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-cancel">CANCEL</button>
+        <button id="modalBtnExecClose" type="button" class="hud-modal-btn hud-modal-btn-danger">CLOSE POSITION NOW</button>
+      `,
+      onMount: () => {
+        $("modalBtnCancel").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+        $("modalBtnExecClose").addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = "CLOSING...";
+          closingId = id;
+          haptic("confirm");
+          try {
+            const res = await fetch(`/api/positions/${encodeURIComponent(id)}/close`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: "{}",
+            });
+            const j = await res.json().catch(() => ({}));
+            closeHudModal();
+            if (res.ok && j.ok) {
+              showToast(`CLOSED ${j.side} ${j.symbol} @ ${fmtPx(j.exit_price)} // NET ${fmtUsd(j.net_pnl_usd, true)}`, Number(j.net_pnl_usd) < 0);
+            } else {
+              showToast(`CLOSE FAILED: ${j.error || res.status}`, true);
+            }
+          } catch (_) {
+            closeHudModal();
+            showToast("CLOSE FAILED: NETWORK", true);
+          } finally {
+            closingId = null;
+            try { await pollState(); } catch (_) {}
+          }
+        });
+      },
+    });
+  }
+
+  // 4. FLATTEN ALL CONFIRMATION POPUP
+  function openFlattenAllModal() {
+    const positions = (liveState && liveState.positions) || [];
+    if (!positions.length) {
+      showToast("NO OPEN POSITIONS TO FLATTEN", false);
       return;
     }
-    resetArmedBtn();
-    armedCloseId = id; armedCloseUntil = Date.now() + 4000;
-    btn.classList.add("armed"); btn.textContent = "CONFIRM CLOSE";
-    haptic("tap");
-    clearTimeout(armTimer);
-    armTimer = setTimeout(resetArmedBtn, 4050);
+    const totalUnrl = positions.reduce((acc, p) => acc + Number(p.unrealized_pnl || 0), 0);
+    const listHtml = positions.map(p => {
+      const cls = Number(p.unrealized_pnl || 0) >= 0 ? "pos" : "neg";
+      return `<div class="hud-modal-list-row">
+        <span><b>${escModal(p.side)} ${escModal(p.symbol)}</b> · ${fmtUsd(p.notional_usd)}</span>
+        <span class="hud-modal-kv-val ${cls}" style="margin:0; font-size:11.5px;">${fmtUsd(p.unrealized_pnl, true)}</span>
+      </div>`;
+    }).join("");
+
+    openHudModal({
+      title: "CONFIRM FLATTEN ALL (" + positions.length + " POSITIONS)",
+      tone: "pink",
+      bodyHtml: `
+        <div class="hud-modal-notice danger">
+          Closes all <b>${positions.length}</b> open position(s) immediately. Combined unrealized P&amp;L: <b>${fmtUsd(totalUnrl, true)}</b>.
+        </div>
+        <div class="hud-modal-list">${listHtml}</div>
+      `,
+      footerHtml: `
+        <button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-cancel">CANCEL</button>
+        <button id="modalBtnExecFlatten" type="button" class="hud-modal-btn hud-modal-btn-danger">FLATTEN ALL NOW</button>
+      `,
+      onMount: () => {
+        $("modalBtnCancel").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+        $("modalBtnExecFlatten").addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = "FLATTENING...";
+          haptic("alert");
+          const { ok, data } = await postJson("/api/flatten", {}, btn);
+          closeHudModal();
+          showToast(ok ? ("FLATTENED " + (data.closed_count ?? 0) + " POSITION(S)") : (data.error || "FLATTEN FAILED"), !ok);
+          await pollState();
+        });
+      },
+    });
+  }
+
+  // 5. OPEN POSITION DETAIL POPUP
+  function openPositionDetailModal(id) {
+    const p = ((liveState && liveState.positions) || []).find(x => String(x.id) === String(id));
+    if (!p) return;
+    const isPos = Number(p.unrealized_pnl || 0) >= 0;
+    const taxBucket = String(p.lane || "").toLowerCase() === "perp" ? "§ 20 EStG (Termingeschäft)" : "§ 23 EStG (Private Spot)";
+    openHudModal({
+      title: "POSITION DETAIL // " + p.side + " " + p.symbol,
+      tone: isPos ? "cyan" : "pink",
+      bodyHtml: `
+        <div class="hud-modal-kv-grid">
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">UNREALIZED P&amp;L / R</div>
+            <div class="hud-modal-kv-val ${isPos ? "pos" : "neg"}">${fmtUsd(p.unrealized_pnl, true)} (${p.r_multiple >= 0 ? "+" : ""}${Number(p.r_multiple || 0).toFixed(2)}R)</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">LANE / VENUE</div>
+            <div class="hud-modal-kv-val">${escModal(String(p.lane || "").toUpperCase())} · ${escModal(p.venue || "--")}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">ENTRY PRICE</div>
+            <div class="hud-modal-kv-val">${fmtPx(p.entry_price)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">MARK PRICE</div>
+            <div class="hud-modal-kv-val">${fmtPx(p.mark_price)} ${p.mark_live ? "● LIVE" : ""}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">HARD STOP (-1R)</div>
+            <div class="hud-modal-kv-val neg">${fmtPx(p.stop_price)} (${escModal(p.stop_status || "ARMED")})</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">TARGET (+2R)</div>
+            <div class="hud-modal-kv-val pos">${fmtPx(p.target_price)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">QTY / NOTIONAL</div>
+            <div class="hud-modal-kv-val">${fmtQty(p.qty)} · ${fmtUsd(p.notional_usd)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">RISK / LEVERAGE</div>
+            <div class="hud-modal-kv-val">${fmtUsd(p.risk_usd)} (${Number(p.risk_pct || 0).toFixed(2)}%) · ${Number(p.applied_leverage || 0).toFixed(2)}x</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">BARS HELD / TRAIL</div>
+            <div class="hud-modal-kv-val">${p.bars_held}/${p.max_bars} · ${p.trailing_active ? "TRAIL ON" : "FIXED"} ${p.partial_taken ? "· PARTIAL TAKEN" : ""}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">GERMAN TAX BUCKET</div>
+            <div class="hud-modal-kv-val">${escModal(taxBucket)}</div>
+          </div>
+          <div class="hud-modal-kv" style="grid-column: 1 / -1;">
+            <div class="hud-modal-kv-lbl">OPENED AT (EUROPE/BERLIN)</div>
+            <div class="hud-modal-kv-val">${fmtCetDateTime(p.opened_at)} · ID ${escModal(p.id)}</div>
+          </div>
+        </div>
+      `,
+      footerHtml: `
+        <button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-cancel">CLOSE</button>
+        <button id="modalBtnGoClose" type="button" class="hud-modal-btn hud-modal-btn-danger">CLOSE POSITION...</button>
+      `,
+      onMount: () => {
+        $("modalBtnCancel").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+        $("modalBtnGoClose").addEventListener("click", () => { haptic("tap"); openClosePositionModal(p.id); });
+      },
+    });
+  }
+
+  // 6. CLOSED TRADE DETAIL & RECENT CLOSED LIST POPUPS
+  function openClosedTradeDetailModal(t) {
+    if (!t) return;
+    const isPos = Number(t.net_pnl_usd || 0) >= 0;
+    openHudModal({
+      title: "CLOSED TRADE // " + (t.side || "LONG") + " " + t.symbol,
+      tone: isPos ? "emerald" : "pink",
+      bodyHtml: `
+        <div class="hud-modal-kv-grid">
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">NET P&amp;L / R-MULTIPLE</div>
+            <div class="hud-modal-kv-val ${isPos ? "pos" : "neg"}">${fmtUsd(t.net_pnl_usd, true)} (${Number(t.r_multiple || 0) >= 0 ? "+" : ""}${Number(t.r_multiple || 0).toFixed(2)}R)</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">EXIT REASON</div>
+            <div class="hud-modal-kv-val warn">${escModal(t.exit_reason || "CLOSED")}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">ENTRY → EXIT</div>
+            <div class="hud-modal-kv-val">${fmtPx(t.entry_price)} → ${fmtPx(t.exit_price)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">STOP / TARGET</div>
+            <div class="hud-modal-kv-val">${fmtPx(t.stop_price)} / ${fmtPx(t.target_price)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">SIZE / NOTIONAL</div>
+            <div class="hud-modal-kv-val">${fmtQty(t.qty)} · ${fmtUsd(t.notional_usd)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">GROSS / FEES / SLIP</div>
+            <div class="hud-modal-kv-val">${fmtUsd(t.gross_pnl_usd, true)} · -${fmtUsd(t.fees_usd)} · -${fmtUsd(t.slippage_usd)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">GERMAN TAX BUCKET</div>
+            <div class="hud-modal-kv-val">${escModal(t.tax_bucket || "§ 20 EStG")}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">BARS HELD</div>
+            <div class="hud-modal-kv-val">${t.bars_held ?? 0} / ${t.max_bars ?? 12}</div>
+          </div>
+          <div class="hud-modal-kv" style="grid-column: 1 / -1;">
+            <div class="hud-modal-kv-lbl">OPENED → CLOSED (EUROPE/BERLIN)</div>
+            <div class="hud-modal-kv-val">${fmtCetDateTime(t.opened_at)} → ${fmtCetDateTime(t.closed_at)}</div>
+          </div>
+        </div>
+      `,
+      footerHtml: `<button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-primary">DONE</button>`,
+      onMount: () => {
+        $("modalBtnCancel").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+      },
+    });
+  }
+
+  function openClosedTradesListModal() {
+    const trades = (liveState && liveState.recent_closed_trades) || [];
+    const bodyHtml = !trades.length
+      ? '<div class="hud-modal-notice">No closed trades recorded yet in this database.</div>'
+      : `<div class="hud-modal-list">${trades.map((t, idx) => {
+          const cls = Number(t.net_pnl_usd || 0) >= 0 ? "pos" : "neg";
+          return `<div class="hud-modal-list-row clickable" data-closed-idx="${idx}">
+            <div>
+              <b>${escModal(t.side)} ${escModal(t.symbol)}</b>
+              <span style="color:var(--text-muted); font-size:10px; margin-left:6px;">${escModal(t.exit_reason)} · ${fmtCetTime(t.closed_at)}</span>
+            </div>
+            <span class="hud-modal-kv-val ${cls}" style="margin:0; font-size:11.5px;">${fmtUsd(t.net_pnl_usd, true)} (${Number(t.r_multiple || 0) >= 0 ? "+" : ""}${Number(t.r_multiple || 0).toFixed(2)}R)</span>
+          </div>`;
+        }).join("")}</div>`;
+
+    openHudModal({
+      title: "RECENT CLOSED TRADES (" + trades.length + ")",
+      tone: "cyan",
+      bodyHtml,
+      footerHtml: `<button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-cancel">CLOSE</button>`,
+      onMount: (box) => {
+        $("modalBtnCancel").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+        box.querySelectorAll("[data-closed-idx]").forEach(el => {
+          el.addEventListener("click", () => {
+            haptic("tap");
+            const idx = Number(el.dataset.closedIdx);
+            if (trades[idx]) openClosedTradeDetailModal(trades[idx]);
+          });
+        });
+      },
+    });
+  }
+
+  // 7. ACTIVE STRATEGY & EDGES INSPECTOR POPUP
+  function openStrategyModal() {
+    const cfg = (liveState && liveState.strategy_config) || {};
+    const onOff = (flag) => flag ? '<span class="edge-tag edge-on">ON</span>' : '<span class="edge-tag edge-off">OFF</span>';
+    openHudModal({
+      title: "ACTIVE STRATEGY & EDGES // G1 HYBRID",
+      tone: "violet",
+      bodyHtml: `
+        <div class="hud-modal-notice">
+          <b>${escModal(cfg.name || "G1 Hybrid (15m L:BO / S:Pullback + Closed 1h Gate)")}</b><br/>
+          Mode: <b>${escModal(cfg.mode || (liveState && liveState.mode) || "PAPER")}</b> · Taker Fee: <b>${Number(cfg.hl_taker_fee_bp ?? 4.5).toFixed(1)} bp</b> · Meme Stop: <b>${Number(cfg.meme_stop_pct ?? 8.0).toFixed(1)}%</b>
+        </div>
+        <div class="hud-modal-kv-grid">
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">PERP TIMEFRAME / LOOKBACK</div>
+            <div class="hud-modal-kv-val">${escModal(cfg.timeframe || "15m")} · ${cfg.preceding_bars ?? 20}-bar LONG BO</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">SHORT ENTRY EDGE</div>
+            <div class="hud-modal-kv-val">EMA${cfg.short_pullback_ema_period ?? 20} Pullback ${onOff(cfg.use_short_pullback_ema !== false)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">HTF TREND GATE</div>
+            <div class="hud-modal-kv-val">Closed ${escModal(cfg.htf_timeframe || "1h")} Coin + BTC ${onOff(cfg.use_btc_htf_trend_gate !== false)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">ATR STOP &amp; TIME EXIT</div>
+            <div class="hud-modal-kv-val">${Number(cfg.atr_stop_mult ?? 1.5).toFixed(1)}x ATR (${Number(cfg.stop_min_pct ?? 1.0).toFixed(1)}%–${Number(cfg.stop_max_pct ?? 3.0).toFixed(1)}%) · ${cfg.time_bars ?? 16} bars</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">MIDWAY RISK REDUCTION</div>
+            <div class="hud-modal-kv-val">+${Number(cfg.midway_reduce_r ?? 0.65).toFixed(2)}R → ${Number(cfg.midway_stop_r ?? -0.35).toFixed(2)}R ${onOff(cfg.use_midway_risk_reduction !== false)}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">STEPPED RUNNER TRAIL</div>
+            <div class="hud-modal-kv-val">BE +${Number(cfg.breakeven_r ?? 1.0).toFixed(1)}R · Trail +${Number(cfg.trail_activation_r ?? 1.4).toFixed(1)}R · Partial +${Number(cfg.partial_r ?? 2.0).toFixed(1)}R</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">EARLY CUTS (DISABLED)</div>
+            <div class="hud-modal-kv-val">Failed BO ${onOff(Boolean(cfg.use_failed_breakout_exit))} · Early Stall ${onOff(Boolean(cfg.use_early_stall_exit))}</div>
+          </div>
+          <div class="hud-modal-kv">
+            <div class="hud-modal-kv-lbl">RISK GOVERNOR CAPS</div>
+            <div class="hud-modal-kv-val">Daily Loss ${Number(cfg.pause_at_daily_loss_pct ?? 1.0).toFixed(1)}% · Same-Side Cap ${cfg.max_same_side_perps ?? 0}</div>
+          </div>
+        </div>
+      `,
+      footerHtml: `<button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-primary">CLOSE</button>`,
+      onMount: () => {
+        $("modalBtnCancel").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+      },
+    });
+  }
+
+  // Click delegation for Close Position, Position Detail, Daily Loss Breaker, Tax/Closed Trade rows
+  document.addEventListener("click", (e) => {
+    const closeBtn = e.target.closest && e.target.closest(".pos-close-btn");
+    if (closeBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (closingId) return;
+      haptic("tap");
+      openClosePositionModal(closeBtn.dataset.closeId);
+      return;
+    }
+    const dlChip = e.target.closest && e.target.closest('[data-breaker-id="daily_loss"]');
+    if (dlChip) {
+      haptic("tap");
+      openDailyLossModal();
+      return;
+    }
+    const posCard = e.target.closest && e.target.closest(".pos-card.pos-clickable");
+    if (posCard && posCard.dataset.posId) {
+      haptic("tap");
+      openPositionDetailModal(posCard.dataset.posId);
+      return;
+    }
+    const taxRow = e.target.closest && e.target.closest(".tax-row-clickable");
+    if (taxRow) {
+      haptic("tap");
+      const closed = (liveState && liveState.recent_closed_trades) || [];
+      const pid = taxRow.dataset.taxPos;
+      const sym = taxRow.dataset.taxSym;
+      const ts = Number(taxRow.dataset.taxTs || 0);
+      const match = closed.find(c => (pid && String(c.id) === String(pid)) || (c.symbol === sym && Math.abs(Number(c.closed_at || 0) - ts) < 5));
+      if (match) {
+        openClosedTradeDetailModal(match);
+      } else {
+        openClosedTradesListModal();
+      }
+    }
   });
+
+  $("dailyPnlBox").addEventListener("click", () => { haptic("tap"); openDailyLossModal(); });
+  $("dailyLossBanner").addEventListener("click", () => { haptic("tap"); openDailyLossModal(); });
+  $("btnStrategy").addEventListener("click", () => { haptic("tap"); openStrategyModal(); });
+  $("btnFlattenAll").addEventListener("click", () => { haptic("alert"); openFlattenAllModal(); });
+  $("btnClosedTrades").addEventListener("click", () => { haptic("tap"); openClosedTradesListModal(); });
 
   // ==================== 6. LIVE POLLING & EVENT-DRIVEN TELEMETRY ====================
   async function pollState() {
@@ -4095,8 +5076,8 @@
     }
   }
 
-  $("btnPause").addEventListener("click", (e) => { haptic("alert"); sendAction("pause_all", e.currentTarget); });
-  $("btnResume").addEventListener("click", (e) => { haptic("confirm"); sendAction("resume_all", e.currentTarget); });
+  $("btnPause").addEventListener("click", (e) => { haptic("alert"); openPauseResumeModal("pause_all", e.currentTarget, false); });
+  $("btnResume").addEventListener("click", (e) => { haptic("confirm"); openPauseResumeModal("resume_all", e.currentTarget, false); });
   $("btnKill").addEventListener("click", (e) => {
     haptic("alert");
     const btn = e.currentTarget;
@@ -4138,13 +5119,11 @@
     }
   }
 
-  $("btnEmergPause").addEventListener("click", async (e) => {
+  $("btnEmergPause").addEventListener("click", (e) => {
     haptic("alert");
     const btn = e.currentTarget;
     const act = btn.dataset.nextAction || "pause";
-    const { ok, data } = await postJson("/api/control/pause", { action: act }, btn);
-    showToast(ok ? ("CONTROL: " + act.toUpperCase() + " APPLIED") : (data.error || "CONTROL FAILED"), !ok || act === "pause");
-    pollState();
+    openPauseResumeModal(act, btn, true);
   });
 
   $("btnForcePaper").addEventListener("click", async (e) => {
