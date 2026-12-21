@@ -35,11 +35,12 @@ perp_leverage: 20
 
 exits:
   target_r: 2.0
-  time_bars: 12
+  time_bars: 16
 
 scout:
   refresh: "5m"
-  preceding_bars: 12
+  perp_timeframe: "15m"
+  preceding_bars: 20
   rel_vol_min: 1.4
   perp_min_breakout_bp: 10.0
   perp_min_close_strength: 0.60
@@ -61,8 +62,9 @@ scout:
   perp_min_24h_vol_usd: 5000000   # 10-spec baseline $5M floor (was $20M)
   perp_max_adverse_funding_bp: 1.5
   perp_atr_stop_mult: 1.5
-  perp_stop_min_pct: 0.006
-  perp_stop_max_pct: 0.020
+  perp_stop_min_pct: 0.010
+  perp_stop_max_pct: 0.030
+  meme_stop_pct: 0.08
   perp_min_adx: 18.0
   perp_adx_period: 14
   perp_max_breakout_wick_ratio: 0.45
@@ -83,7 +85,9 @@ cost_gate:
 # ---------------------------------------------------------------------------
 optional_entry_filters:
   # --- Perps ---
-  perp_htf_trend_filter: true          # true: block perp breakouts against the 1h EMA20/EMA50 trend (fails closed if HTF fetch fails)
+  perp_htf_trend_filter: true          # true: block perp entries against the closed 1h EMA20 + 3h slope trend (fails closed if HTF fetch fails)
+  use_btc_htf_trend_gate: true         # true: require BTC closed 1h EMA20 + 3h slope to agree with perp trade direction
+  use_short_pullback_ema: true         # true: G1 hybrid — enter perp SHORTs on 15m bounce-to-EMA20 bearish rejection instead of chasing breakdown lows
   use_perp_adx_chop_filter: true       # true: block perp breakouts in choppy/ranging markets when ADX(14) < scout.perp_min_adx (18.0)
   use_perp_anti_wick_filter: true      # true: block perp breakouts with rejection wick > scout.perp_max_breakout_wick_ratio (0.45)
   reject_late_breakouts: false          # true: block breakouts scanned >60s after bar close or whose prior bar already broke
@@ -165,11 +169,11 @@ perp_exit:
   use_midway_risk_reduction: true
   midway_reduce_r: 0.65            # at +0.65R, tighten stop from -1.0R to -0.35R
   midway_stop_r: -0.35
-  use_failed_breakout_exit: true
-  failed_breakout_max_bars: 2      # within first 2 bars (10m), cut failed breakouts
+  use_failed_breakout_exit: false
+  failed_breakout_max_bars: 2      # disabled: backtest proved premature cuts cost -33.4R
   failed_breakout_min_loss_r: -0.35
-  use_early_stall_exit: true
-  early_stall_bars: 6              # after 6 bars (30m) with no trail & <= +0.20R, cut dead trade
+  use_early_stall_exit: false
+  early_stall_bars: 6              # disabled: backtest proved premature stall exits hurt expectancy
   early_stall_max_r: 0.20
 
 hl_taker_fee_bp: 4.5

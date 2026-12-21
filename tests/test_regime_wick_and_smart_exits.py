@@ -76,11 +76,11 @@ def make_trending_bars(count: int = 40, direction: str = "UP", breakout_signal=N
 
 
 def make_short_bars(signal):
-    """13 bars (< 29, so ADX returns None) for isolated anti-wick testing."""
+    """21 bars (< 29, so ADX returns None) for isolated anti-wick testing."""
     now = int(time.time() * 1000)
     bars = []
-    for i in range(12):
-        T = now - (13 - i) * 300_000
+    for i in range(20):
+        T = now - (21 - i) * 300_000
         bars.append({"t": T - 300_000, "T": T, "o": 100.0, "h": 100.5, "l": 99.5, "c": 100.0, "v": 100.0})
     T_sig = now - 10_000
     o, h, l, c = signal

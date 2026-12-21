@@ -40,7 +40,7 @@ class CostGateAgent:
         book: Dict[str, Any],
         size_usd: float,
         reward_bp: float = 200.0,
-        taker_fee_bp_one_way: float = 3.5,
+        taker_fee_bp_one_way: Optional[float] = None,
         funding_rate_hourly: float = 0.0,
         slack_bp: float = 4.0,
         side: str = "LONG",
@@ -61,7 +61,9 @@ class CostGateAgent:
         spread_bp = ((best_ask - best_bid) / mid) * 10000.0
         book_impact_bp = max(0.0, ((ask_vwap - best_ask) / mid) * 10000.0) + max(0.0, ((best_bid - bid_vwap) / mid) * 10000.0)
         round_trip_book_loss_bp = ((ask_vwap - bid_vwap) / mid) * 10000.0
-        fees_bp = taker_fee_bp_one_way * 2.0
+        if taker_fee_bp_one_way is None:
+            taker_fee_bp_one_way = float(self.settings.get("hl_taker_fee_bp", 4.5))
+        fees_bp = float(taker_fee_bp_one_way) * 2.0
         # Page 5: Count ADVERSE funding over 12 bars (1h) for longs; ignore favorable (negative) funding
         # SHORTs pay when funding is negative
         short = str(side or "LONG").upper() == "SHORT"

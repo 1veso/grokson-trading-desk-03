@@ -9,6 +9,8 @@ from agents.cost import CostGateAgent
 from agents.executor import ExecutorAgent, PaperVenueLedger
 st=load_settings(); assert st['mode']=='PAPER' and st['perp_leverage']==20
 for _k in ('perp_htf_trend_filter','reject_late_breakouts','use_perp_min_breakout_bp','use_perp_min_body_ratio','use_perp_min_close_strength','use_perp_max_adverse_funding'): st['optional_entry_filters'][_k]=True  # optional perp filters: enable explicitly to test them
+st['optional_entry_filters']['use_btc_htf_trend_gate']=False
+st['optional_entry_filters']['use_short_pullback_ema']=False
 st['perp_exit'].update(breakeven_offset_r=0.0, trail_activation_r=2.0, early_trail_r=1.0, partial_fraction=0.5, runner_trail_r=1.0, tight_trail_r=999.0, disable_time_exit_when_trailing=False)  # legacy exit model; stepped trail covered in test_perp_stepped_trail.py
 tmp=tempfile.mkdtemp(); db=DeskDB(os.path.join(tmp,'t.db')); db.init_schema()
 assert 'desk.db' not in db.__dict__.get('path', '') or tmp in str(getattr(db,'path',tmp))
@@ -34,7 +36,7 @@ r=sc.evaluate_bars("TST",bars(99.5),htf=DN,funding_rate_hourly=-0.0002,**kw); ok
 r=sc.evaluate_bars("TST",bars(99.5),htf=None,funding_rate_hourly=0.0,**kw); ok(r['first_fail']=='htf_trend_unavailable','missing 1h data -> htf_trend_unavailable fail-safe skip')
 r=sc.evaluate_bars("TST",bars(100.1),htf=UP,funding_rate_hourly=0.0,**kw); ok(not r['passed'] and r['first_fail'].startswith('no_breakout'),'inside range -> no_breakout')
 # ATR clamp
-ok(sc.atr_stop_pct(0.1,100)==0.006 and sc.atr_stop_pct(0.8,100)==0.012 and sc.atr_stop_pct(5,100)==0.02,'ATR stop clamps to [0.6%,2.0%] (low/mid/high vol)')
+ok(sc.atr_stop_pct(0.1,100)==0.010 and sc.atr_stop_pct(1.0,100)==0.015 and sc.atr_stop_pct(5,100)==0.030,'ATR stop clamps to [1.0%,3.0%] (low/mid/high vol)')
 pl=PlannerAgent(db,gov,st)
 for side,stop in (("LONG",98.8),("SHORT",101.2)):
     t=pl.build_ticket("TST","perp",100,100,stop,NOW,10,side=side)

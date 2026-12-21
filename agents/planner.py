@@ -28,6 +28,7 @@ class PlannerAgent:
         reason_to_wait: str = "Wait for 5m bar close confirmation & bounded IOC fill <= worst_entry",
         equity_override: Optional[float] = None,
         side: str = "LONG",
+        max_notional_usd: Optional[float] = None,
     ) -> Dict[str, Any]:
         target_r = float(self.settings["exits"]["target_r"])
         time_bars = int(self.settings["exits"]["time_bars"])
@@ -38,6 +39,19 @@ class PlannerAgent:
         target_price = round(worst_entry + sgn * target_r * r_unit, 8) if r_unit > 0 else 0.0
         expiry_bar_ts = int(signal_bar_ts) + 300_000
         invalidate_below = round(breakout_level if breakout_level is not None else trigger_price * 0.999, 8)
+
+        qty = float(sizing["qty"])
+        notional_usd = float(sizing["notional_usd"])
+        risk_usd = float(sizing["risk_usd"])
+        risk_pct = float(sizing["risk_pct"])
+        if max_notional_usd is not None and float(max_notional_usd) > 0.0 and notional_usd > float(max_notional_usd):
+            cap_usd = float(max_notional_usd)
+            scale = cap_usd / notional_usd
+            notional_usd = round(cap_usd, 4)
+            qty = round(notional_usd / worst_entry, 6) if worst_entry > 0 else round(qty * scale, 6)
+            risk_usd = round(r_unit * qty, 4)
+            eq = float(equity_override) if equity_override is not None else self.governor.get_equity()
+            risk_pct = round(risk_usd / eq, 6) if eq > 0 else round(risk_pct * scale, 6)
 
         ticket = {
             "id": f"TKT-{uuid.uuid4().hex[:10].upper()}",
@@ -51,10 +65,10 @@ class PlannerAgent:
             "stop_price": round(stop_price, 8),
             "target_price": target_price,
             "r_unit": r_unit,
-            "qty": sizing["qty"],
-            "notional_usd": sizing["notional_usd"],
-            "risk_usd": sizing["risk_usd"],
-            "risk_pct": sizing["risk_pct"],
+            "qty": qty,
+            "notional_usd": notional_usd,
+            "risk_usd": risk_usd,
+            "risk_pct": risk_pct,
             "cost_bp": round(cost_bp, 4),
             "rule_hash": rule_hash,
             "max_bars": time_bars,
@@ -68,8 +82,19 @@ class PlannerAgent:
     def is_expired_or_invalidated(ticket: Dict[str, Any], current_price: float, now_ms: int) -> Optional[str]:
         if now_ms > int(ticket.get("expiry_bar_ts", now_ms + 1)):
             return "EXPIRED:next_bar_window_closed"
-        if str(ticket.get("side") or "LONG").upper() != "SHORT" and current_price < float(ticket.get("invalidate_below", 0.0)):
+        side = str(ticket.get("side") or "LONG").upper()
+        stop_px = float(ticket.get("stop_price") or 0.0)
+        worst_entry = float(ticket.get("worst_entry") or 0.0)
+        if side == "SHORT":
+            if stop_px > 0.0 and current_price >= stop_px:
+                return f"INVALIDATED:short_price={current_price}>=stop={stop_px}"
+            if worst_entry > 0.0 and current_price < worst_entry:
+                return f"INVALIDATED:short_price={current_price}<worst_entry={worst_entry}"
+            return None
+        if current_price < float(ticket.get("invalidate_below", 0.0)):
             return f"INVALIDATED:price={current_price}<breakout={ticket['invalidate_below']}"
+        if stop_px > 0.0 and current_price <= stop_px:
+            return f"INVALIDATED:price={current_price}<=stop={stop_px}"
         return None
 
     def recalculate_from_fill(self, ticket: Dict[str, Any], actual_fill_price: float, filled_qty: float) -> Dict[str, Any]:

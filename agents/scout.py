@@ -10,6 +10,18 @@ from typing import Any, Dict, List, Optional
 from db import DeskDB, load_settings, opt_filter
 
 
+def compute_ema_series(vals: List[float], period: int = 20) -> List[float]:
+    if period < 1 or len(vals) < period:
+        return []
+    k = 2.0 / (period + 1.0)
+    e = sum(vals[:period]) / period
+    out = [e]
+    for v in vals[period:]:
+        e = v * k + e * (1.0 - k)
+        out.append(e)
+    return out
+
+
 def compute_adx(bars: List[Dict[str, Any]], period: int = 14) -> Optional[float]:
     """Pure-Python Wilder's ADX(period). Returns None if < 2*period + 1 bars or zero TR."""
     if period < 1 or len(bars) < (2 * period + 1):
@@ -123,8 +135,9 @@ class ScoutAgent:
         mint: Optional[str] = None,
         funding_rate_hourly: Optional[float] = None,
         htf: Optional[Dict[str, Any]] = None,
+        btc_htf_trend: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Evaluate most recent CLOSED 5m bar vs prior 20 closed bars, with BASIS & LATE detection."""
+        """Evaluate most recent CLOSED bar vs prior N closed bars (G1 hybrid: LONG breakout + SHORT EMA20 pullback)."""
         n = int(self.cfg["preceding_bars"])
         now_ms = int(time.time() * 1000)
         closed = [b for b in bars if b.get("T", 0) <= now_ms]
@@ -147,17 +160,55 @@ class ScoutAgent:
         breakdown_low = min(b["l"] for b in prior)
         median_vol = statistics.median(b["v"] for b in prior)
         rel_vol = (signal_bar["v"] / median_vol) if median_vol > 0 else 0.0
-        close_px = signal_bar["c"]
+        close_px = float(signal_bar["c"])
 
-        # LATE label if bar closed > 60s ago or prior bar already broke above H20
         bar_age_s = max(0.0, (now_ms - int(signal_bar.get("T", now_ms))) / 1000.0)
         prev_bar = prior[-1]
         two_way = lane == "perp"
-        side = "SHORT" if (two_way and close_px < breakdown_low) else "LONG"
-        if side == "SHORT":
+        use_short_pullback = two_way and opt_filter(self.settings, "use_short_pullback_ema")
+
+        ema20_seq = compute_ema_series([float(b["c"]) for b in closed], 20) if two_way else []
+        ema20_now = ema20_seq[-1] if ema20_seq else None
+        ema20_prev = ema20_seq[-2] if len(ema20_seq) >= 2 else ema20_now
+
+        is_long_breakout = close_px > breakout_high
+        is_short_pullback = False
+        if use_short_pullback and ema20_now is not None:
+            touched_ema = (float(signal_bar["h"]) >= ema20_now) or (
+                ema20_prev is not None and float(prev_bar["h"]) >= ema20_prev and close_px < ema20_now
+            )
+            bearish_reject = (
+                close_px < float(signal_bar["o"])
+                and close_px < ema20_now
+                and close_px < float(prev_bar["l"])
+            )
+            is_short_pullback = touched_ema and bearish_reject
+        is_short_breakdown = (not use_short_pullback) and two_way and (close_px < breakdown_low)
+
+        entry_setup: Optional[str] = None
+        if is_long_breakout:
+            side = "LONG"
+            entry_setup = "LONG_BREAKOUT"
+            has_entry_trigger = True
+        elif is_short_pullback:
+            side = "SHORT"
+            entry_setup = "SHORT_EMA20_PULLBACK"
+            has_entry_trigger = True
+        elif is_short_breakdown:
+            side = "SHORT"
+            entry_setup = "SHORT_BREAKDOWN"
+            has_entry_trigger = True
+        else:
+            side = "LONG"
+            has_entry_trigger = False
+
+        if entry_setup == "SHORT_EMA20_PULLBACK":
+            alert_tag = "LATE" if bar_age_s > 60.0 else None
+        elif side == "SHORT":
             alert_tag = "LATE" if (bar_age_s > 60.0 or prev_bar["c"] < breakdown_low) else None
         else:
             alert_tag = "LATE" if (bar_age_s > 60.0 or prev_bar["c"] > breakout_high) else None
+
         atr14 = self.atr(closed, 14)
         stop_dist_pct = self.atr_stop_pct(atr14, close_px)
         adx_period = int(self.cfg.get("perp_adx_period", 14))
@@ -180,18 +231,20 @@ class ScoutAgent:
             first_fail = f"low_meme_liq:{meme_liq_usd:.0f}<{self.cfg['meme_liq_min']}"
         elif lane == "meme" and opt_filter(self.settings, "use_meme_pool_age_filter") and meme_pool_age_min < float(self.cfg["meme_pool_age_min"]):
             first_fail = f"young_pool:{meme_pool_age_min:.1f}m<{self.cfg['meme_pool_age_min']}m"
-        elif ticket_kind == "BREAKOUT" and close_px <= breakout_high and not (two_way and close_px < breakdown_low):
+        elif ticket_kind == "BREAKOUT" and not has_entry_trigger:
             gap_bp = ((breakout_high - close_px) / breakout_high * 10000.0) if breakout_high > 0 else 0.0
-            if two_way:
+            if use_short_pullback:
+                first_fail = f"no_breakout:close={close_px:.6g}<=H20={breakout_high:.6g}(-{gap_bp:.1f}bp),no_ema20_pullback"
+            elif two_way:
                 gap_lo = ((close_px - breakdown_low) / breakdown_low * 10000.0) if breakdown_low > 0 else 0.0
                 first_fail = f"no_breakout:close={close_px:.6g} in [L20={breakdown_low:.6g}(+{gap_lo:.1f}bp),H20={breakout_high:.6g}(-{gap_bp:.1f}bp)]"
             else:
                 first_fail = f"no_breakout:close={close_px:.6g}<=H20={breakout_high:.6g}(-{gap_bp:.1f}bp)"
-        elif ticket_kind == "BREAKOUT" and rel_vol < float(self.cfg["rel_vol_min"]):
+        elif ticket_kind == "BREAKOUT" and entry_setup != "SHORT_EMA20_PULLBACK" and rel_vol < float(self.cfg["rel_vol_min"]):
             first_fail = f"low_rel_vol:{rel_vol:.2f}x<{self.cfg['rel_vol_min']}x"
         elif ticket_kind == "BREAKOUT" and opt_filter(self.settings, "reject_late_breakouts") and alert_tag == "LATE":
             first_fail = f"late_breakout:age={bar_age_s:.0f}s"
-        elif lane == "perp" and ticket_kind == "BREAKOUT" and opt_filter(self.settings, "use_perp_min_breakout_bp") and self._breakout_margin_bp(side, close_px, breakout_high, breakdown_low) < float(self.cfg.get("perp_min_breakout_bp", 10.0)):
+        elif lane == "perp" and ticket_kind == "BREAKOUT" and entry_setup != "SHORT_EMA20_PULLBACK" and opt_filter(self.settings, "use_perp_min_breakout_bp") and self._breakout_margin_bp(side, close_px, breakout_high, breakdown_low) < float(self.cfg.get("perp_min_breakout_bp", 10.0)):
             mbp = self._breakout_margin_bp(side, close_px, breakout_high, breakdown_low)
             first_fail = f"weak_breakout_margin:{mbp:.1f}bp<{float(self.cfg.get('perp_min_breakout_bp', 10.0)):.1f}bp"
         elif lane == "perp" and ticket_kind == "BREAKOUT" and opt_filter(self.settings, "use_perp_min_close_strength") and self._candle_close_strength(side, signal_bar) < float(self.cfg.get("perp_min_close_strength", 0.70)):
@@ -203,7 +256,10 @@ class ScoutAgent:
         elif lane == "perp" and opt_filter(self.settings, "perp_htf_trend_filter") and not htf:
             first_fail = "htf_trend_unavailable"
         elif lane == "perp" and opt_filter(self.settings, "perp_htf_trend_filter") and not self.htf_aligned(side, htf):
-            first_fail = (f"htf_counter_trend:{side} c1h={htf['close']:.6g} ema20={htf['ema20']:.6g} ema50={htf['ema50']:.6g}")
+            first_fail = (f"htf_counter_trend:{side} trend={htf.get('trend')} c1h={htf.get('close', 0):.6g} ema20={htf.get('ema20', 0):.6g}")
+        elif lane == "perp" and opt_filter(self.settings, "use_btc_htf_trend_gate") and (not btc_htf_trend or not self.htf_aligned(side, btc_htf_trend)):
+            btc_t = (btc_htf_trend or {}).get("trend", "MISSING")
+            first_fail = f"btc_htf_mismatch:{side} btc_1h={btc_t}"
         elif lane == "perp" and ticket_kind == "BREAKOUT" and opt_filter(self.settings, "use_perp_adx_chop_filter") and adx is not None and adx < float(self.cfg.get("perp_min_adx", 18.0)):
             first_fail = f"chop_low_adx:{adx:.1f}<{float(self.cfg.get('perp_min_adx', 18.0)):.1f}"
         elif lane == "perp" and ticket_kind == "BREAKOUT" and opt_filter(self.settings, "use_perp_anti_wick_filter") and rejection_wick_ratio > float(self.cfg.get("perp_max_breakout_wick_ratio", 0.45)):
@@ -212,13 +268,14 @@ class ScoutAgent:
             first_fail = f"crowded_funding:{side} {funding_rate_hourly*1e4:+.3f}bp/h>{float(self.cfg.get('perp_max_adverse_funding_bp', 1.5)):.2f}bp"
 
         passed = first_fail is None
-        rank_score = round(rel_vol * depth_ratio, 4) if passed else 0.0
+        rank_score = round(max(1.0 if entry_setup == "SHORT_EMA20_PULLBACK" else 0.0, rel_vol) * depth_ratio, 4) if passed else 0.0
 
         result = {
             "symbol": symbol,
             "lane": lane,
             "mint": mint,
             "ticket_kind": ticket_kind,
+            "entry_setup": entry_setup,
             "alert_tag": alert_tag,
             "bar_ts": int(signal_bar["t"]),
             "close_price": close_px,
@@ -226,6 +283,7 @@ class ScoutAgent:
             "signal_high": signal_bar["h"],
             "breakout_high": breakout_high,
             "breakdown_low": breakdown_low,
+            "ema20": round(ema20_now, 8) if ema20_now is not None else None,
             "side": side,
             "atr14": atr14,
             "stop_dist_pct": stop_dist_pct,
@@ -233,6 +291,7 @@ class ScoutAgent:
             "rejection_wick_ratio": round(rejection_wick_ratio, 3),
             "funding_rate_hourly": funding_rate_hourly,
             "htf": htf,
+            "btc_htf": btc_htf_trend,
             "rel_vol": round(rel_vol, 3),
             "spread_bp": round(spread_bp, 3),
             "depth_ratio": round(depth_ratio, 3),
@@ -346,7 +405,7 @@ class ScoutAgent:
             "vol_1h": round(vol_1h, 2),
             "bar_ts": int(time.time() * 1000),
             "close_price": px,
-            "signal_low": round(px * 0.96, 10),
+            "signal_low": round(px * (1.0 - float(self.cfg.get("meme_stop_pct", 0.08))), 10),
             "breakout_high": round(px * 0.99, 10),
             "rel_vol": round(rel_vol, 3),
             "spread_bp": 0.0,
@@ -403,13 +462,16 @@ class ScoutAgent:
         return sum(trs) / len(trs) if trs else 0.0
 
     def atr_stop_pct(self, atr14: float, entry_price: float) -> float:
-        lo = float(self.cfg.get("perp_stop_min_pct", 0.006)); hi = float(self.cfg.get("perp_stop_max_pct", 0.020))
+        lo = float(self.cfg.get("perp_stop_min_pct", 0.010)); hi = float(self.cfg.get("perp_stop_max_pct", 0.030))
         mult = float(self.cfg.get("perp_atr_stop_mult", 1.5))
         raw = (mult * atr14 / entry_price) if entry_price > 0 else lo
         return round(min(hi, max(lo, raw)), 6)
 
     @staticmethod
     def htf_aligned(side: str, htf: Dict[str, Any]) -> bool:
+        trend = htf.get("trend")
+        if trend is not None:
+            return str(trend).upper() == ("DOWN" if side == "SHORT" else "UP")
         c, e20, e50 = float(htf["close"]), float(htf["ema20"]), float(htf["ema50"])
         if side == "SHORT":
             return c <= e20 and e20 <= e50

@@ -612,7 +612,8 @@ class ExecutorAgent:
             self.governor.reset_order_rejections(lane)
             filled_qty = float(venue_ack["filled_qty"])
             avg_px = float(venue_ack["avg_fill_price"])
-            fee_rate = 0.0025 if lane == "meme" else 0.00035
+            perp_fee_rate = float(self.settings.get("hl_taker_fee_bp", 4.5)) / 10000.0
+            fee_rate = 0.0025 if lane == "meme" else perp_fee_rate
             fee_usd = round(filled_qty * avg_px * fee_rate, 4)
             slip_bp = round((((float(ticket["trigger_price"]) - avg_px) if pos_side == "SHORT" else (avg_px - float(ticket["trigger_price"]))) / float(ticket["trigger_price"])) * 10000.0, 3) if float(ticket["trigger_price"]) > 0 else 0.0
 

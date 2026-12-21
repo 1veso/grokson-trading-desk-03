@@ -49,9 +49,9 @@ class ManualClose(unittest.TestCase):
         res = manual_close_position(self.d, self.s, "ondo1", price_fn=lambda p: (0.95, "test"), notify_fn=self.sent.append)
         r = row(self.d, "ondo1")
         self.assertEqual(r["status"], "CLOSED"); self.assertEqual(r["exit_reason"], "MANUAL_CLOSE")
-        self.assertAlmostEqual(r["net_pnl_usd"], 492.175, places=3)
-        self.assertAlmostEqual(res["net_pnl_usd"], 492.175, places=3)
-        self.assertAlmostEqual(res["equity"], 10492.175, delta=0.011)
+        self.assertAlmostEqual(r["net_pnl_usd"], 491.225, places=3)
+        self.assertAlmostEqual(res["net_pnl_usd"], 491.225, places=3)
+        self.assertAlmostEqual(res["equity"], 10491.225, delta=0.011)
         self.assertEqual(res["exit_reason"], "MANUAL_CLOSE"); self.assertEqual(res["side"], "SHORT")
         self.assertTrue(self.sent and self.sent[0].startswith("[PAPER] MANUAL CLOSE SHORT ONDO"))
         with self.d.connect() as c:
@@ -86,7 +86,7 @@ class ManualClose(unittest.TestCase):
         self.assertEqual([e for e in evts if e.get("position_id") == "ondo2"], [])
         self.assertNotIn("ondo2", mon.active_positions)
         r = row(self.d, "ondo2")
-        self.assertEqual(r["exit_reason"], "MANUAL_CLOSE"); self.assertAlmostEqual(r["net_pnl_usd"], 492.175, places=3)
+        self.assertEqual(r["exit_reason"], "MANUAL_CLOSE"); self.assertAlmostEqual(r["net_pnl_usd"], 491.225, places=3)
         self.assertAlmostEqual(RiskGovernor(self.d, self.s).get_equity(), eq, places=6)
         with self.d.connect() as c:
             self.assertEqual(c.execute("SELECT COUNT(*) FROM events WHERE event_type='POSITION_CLOSED'").fetchone()[0], 1)
@@ -113,7 +113,7 @@ class HttpEndpoint(unittest.TestCase):
             try:
                 st, j = post("/api/positions/ondo3/close", {"exit_price_override": 0.95})
                 self.assertEqual(st, 200); self.assertEqual(j["exit_reason"], "MANUAL_CLOSE")
-                self.assertAlmostEqual(j["net_pnl_usd"], 492.175, places=3)
+                self.assertAlmostEqual(j["net_pnl_usd"], 491.225, places=3)
                 self.assertEqual(post("/api/positions/ondo3/close", {})[0], 409)
                 self.assertEqual(post("/api/positions/missing/close", {})[0], 404)
             finally:

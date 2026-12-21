@@ -355,7 +355,8 @@ class MonitorAgent:
         if pos.get("lane") == "meme":
             px, quote_source = self._resolve_meme_paper_exit_price(pos, px, qty_override=pq, reason="PARTIAL_2R")
         entry = float(pos["entry_price"])
-        fee_rate = 0.0025 if pos["lane"] == "meme" else 0.00035
+        perp_fee_rate = float(self.settings.get("hl_taker_fee_bp", 4.5)) / 10000.0
+        fee_rate = 0.0025 if pos["lane"] == "meme" else perp_fee_rate
         entry_fee_part = float(pos["fees_usd"]) * frac
         slip_part = float(pos.get("slippage_usd") or 0.0) * frac
         fund_part = float(pos.get("funding_usd") or 0.0) * frac
@@ -531,7 +532,8 @@ class MonitorAgent:
                 exit_px = round(raw_exit_px * (1.0 + slip_frac) if short else raw_exit_px * (1.0 - slip_frac), 8)
                 stop_slip_usd = round(abs(exit_px - raw_exit_px) * qty, 4)
         gross = round(((entry_px - raw_exit_px) if short else (raw_exit_px - entry_px)) * qty, 4)
-        fee_rate = 0.0025 if pos["lane"] == "meme" else 0.00035
+        perp_fee_rate = float(self.settings.get("hl_taker_fee_bp", 4.5)) / 10000.0
+        fee_rate = 0.0025 if pos["lane"] == "meme" else perp_fee_rate
         exit_fee = round(exit_px * qty * fee_rate, 4)
         total_fees = round(float(pos["fees_usd"]) + exit_fee, 4)
         funding_usd = float(pos.get("funding_usd", 0.0))

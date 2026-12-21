@@ -245,6 +245,9 @@ class TradingDeskDaemon:
             if p.get("lane") == "perp" and p["symbol"] not in universe:
                 universe.append(p["symbol"])
         self._perp_universe = list(universe)
+        perp_tf = str(scfg.get("perp_timeframe", "15m"))
+        perp_lookback_h = 16 if perp_tf == "15m" else (4 if perp_tf == "5m" else 24)
+        btc_htf = hl_htf_trend("BTC") if opt_filter(self.settings, "use_btc_htf_trend_gate") else None
         perp_fail_counts: Dict[str, int] = {}
         for coin in universe:
             if coin not in by_coin:
@@ -253,7 +256,7 @@ class TradingDeskDaemon:
                 meta = by_coin[coin]
                 book = hl_l2_book(coin)
                 books[coin] = book
-                bars = hl_candles(coin, "5m", 4)
+                bars = hl_candles(coin, perp_tf, perp_lookback_h)
                 if not bars:
                     continue
                 # Monitor exit check on latest closed bar for any open position
@@ -283,7 +286,7 @@ class TradingDeskDaemon:
                     spread_bp=book["spread_bp"], vol_24h_usd=meta["day_ntl_vlm"],
                     depth_ratio=depth_ratio, quote_age_s=time.time() - book["fetched_at"],
                     perp_premium_bp=meta["premium_bp"],
-                    funding_rate_hourly=meta["funding"], htf=htf,
+                    funding_rate_hourly=meta["funding"], htf=htf, btc_htf_trend=btc_htf,
                 )
                 fk = str(sig.get("first_fail") or "PASS").split(":")[0]
                 perp_fail_counts[fk] = perp_fail_counts.get(fk, 0) + 1
@@ -411,15 +414,13 @@ class TradingDeskDaemon:
                 )
                 if not cg["passed"]:
                     continue
+                capped_notional = min(float(cg["size_usd"]), eff_notional)
                 tkt = self.planner.build_ticket(
                     sym, "perp", cand["close_price"], cg["worst_entry_price"], stop_px,
                     cand["bar_ts"], cg["total_cycle_bp"], self.rule_hash,
                     breakout_level=(cand["breakdown_low"] if side == "SHORT" else cand["breakout_high"]), side=side,
+                    max_notional_usd=capped_notional,
                 )
-                if macro_mult != 1.0:
-                    for k in ("qty", "notional_usd", "risk_usd", "risk_pct"):
-                        if k in tkt and tkt[k] is not None:
-                            tkt[k] = round(float(tkt[k]) * macro_mult, 8)
                 tkt["macro_regime"] = macro_info.get("regime")
                 tkt["macro_mult"] = macro_mult
                 dec = self.gov.reserve_ticket(tkt, data_age_s=time.time() - book["fetched_at"])

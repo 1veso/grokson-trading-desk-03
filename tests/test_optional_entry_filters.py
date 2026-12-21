@@ -36,8 +36,8 @@ def cfg(**on):
 def perp_bars(signal, age_s=10.0):
     now = int(time.time() * 1000)
     bars = []
-    for i in range(12):
-        t = now - (13 - i) * 300_000
+    for i in range(20):
+        t = now - (21 - i) * 300_000
         bars.append({"t": t - 300_000, "T": t - 300_000 + 299_999 - 600_000, "o": 99.5, "h": 100.0, "l": 99.0, "c": 99.5, "v": 100.0})
     o, h, l, c = signal
     T = now - int(age_s * 1000)
@@ -91,7 +91,7 @@ class TestDefaults(Base):
         self.assertEqual(BASE["mode"], "PAPER")
         for k in OPTIONAL_ENTRY_FILTERS:
             self.assertIn(k, BASE["optional_entry_filters"], k)
-            if k in ("perp_htf_trend_filter", "use_perp_adx_chop_filter", "use_perp_anti_wick_filter"):
+            if k in ("perp_htf_trend_filter", "use_btc_htf_trend_gate", "use_short_pullback_ema", "use_perp_adx_chop_filter", "use_perp_anti_wick_filter"):
                 self.assertTrue(opt_filter(BASE, k), k)
             else:
                 self.assertFalse(opt_filter(BASE, k), k)

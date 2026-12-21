@@ -862,28 +862,70 @@ def hl_perp_universe(by_coin: Dict[str, Dict[str, Any]], size: int = 18, min_vol
     return [c for c in PERP_CORE_FALLBACK if not by_coin or c in by_coin] or list(PERP_CORE_FALLBACK)
 
 
-def _ema(vals: List[float], n: int) -> float:
+def _ema_series(vals: List[float], n: int) -> List[float]:
+    if len(vals) < n or n < 1:
+        return []
     k = 2.0 / (n + 1.0)
     e = sum(vals[:n]) / n
+    out = [e]
     for v in vals[n:]:
         e = v * k + e * (1.0 - k)
-    return e
+        out.append(e)
+    return out
+
+
+def _ema(vals: List[float], n: int) -> float:
+    seq = _ema_series(vals, n)
+    return seq[-1] if seq else 0.0
 
 
 def hl_htf_trend(coin: str, ttl_s: float = 300.0, bars_needed: int = 60) -> Optional[Dict[str, Any]]:
-    """1h close/EMA20/EMA50 from candleSnapshot, cached per coin for ttl_s. None if unavailable."""
+    """Strictly closed 1h close/EMA20 + 3h EMA20 slope (+ EMA50 compat) from candleSnapshot, cached for ttl_s."""
     now = time.time()
     hit = _HTF_CACHE.get(coin)
     if hit and now - hit["fetched_at"] < ttl_s:
         return hit
     try:
         bars = hl_candles(coin, "1h", bars_needed + 4)
-        closes = [b["c"] for b in bars]
-        if len(closes) < 55:
+        now_ms = int(now * 1000)
+        closed_bars: List[Dict[str, Any]] = []
+        for b in bars:
+            bar_close_ms = b.get("T")
+            bar_open_ms = b.get("t")
+            if bar_close_ms is not None:
+                if int(bar_close_ms) <= now_ms:
+                    closed_bars.append(b)
+            elif bar_open_ms is not None:
+                if (now_ms - int(bar_open_ms)) >= 3_600_000:
+                    closed_bars.append(b)
+            else:
+                closed_bars.append(b)
+        closes = [float(b["c"]) for b in closed_bars]
+        if len(closes) < 50:
             return None
-        res = {"coin": coin, "close": closes[-1], "ema20": _ema(closes, 20), "ema50": _ema(closes, 50),
-               "n": len(closes), "fetched_at": now}
-        res["trend"] = "UP" if res["close"] >= res["ema20"] >= res["ema50"] else ("DOWN" if res["close"] <= res["ema20"] <= res["ema50"] else "MIXED")
+        ema20_seq = _ema_series(closes, 20)
+        if len(ema20_seq) < 4:
+            return None
+        close_now = closes[-1]
+        ema20_now = ema20_seq[-1]
+        ema20_prev3 = ema20_seq[-4]
+        ema50_now = _ema(closes, 50)
+        ema20_slope_bp = round(((ema20_now - ema20_prev3) / ema20_prev3) * 10000.0, 3) if ema20_prev3 > 0 else 0.0
+        bullish = close_now > ema20_now and ema20_now > ema20_prev3
+        bearish = close_now < ema20_now and ema20_now < ema20_prev3
+        trend = "UP" if bullish else ("DOWN" if bearish else "NEUTRAL")
+        res = {
+            "coin": coin,
+            "close": close_now,
+            "ema20": ema20_now,
+            "ema20_prev3": ema20_prev3,
+            "ema20_slope_bp": ema20_slope_bp,
+            "ema50": ema50_now,
+            "trend": trend,
+            "closed_bars_used": True,
+            "n": len(closes),
+            "fetched_at": now,
+        }
         _HTF_CACHE[coin] = res
         return res
     except Exception:

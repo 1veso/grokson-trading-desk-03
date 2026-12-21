@@ -491,7 +491,8 @@ def get_total_swept_usd(conn: sqlite3.Connection, mode: Optional[str] = None) ->
 # under optional_entry_filters. Legacy scout keys (perp_htf_trend_filter, reject_late_breakouts) are honoured
 # only when the optional_entry_filters block does not define the toggle.
 OPTIONAL_ENTRY_FILTERS = (
-    "perp_htf_trend_filter", "use_perp_adx_chop_filter", "use_perp_anti_wick_filter",
+    "perp_htf_trend_filter", "use_btc_htf_trend_gate", "use_short_pullback_ema",
+    "use_perp_adx_chop_filter", "use_perp_anti_wick_filter",
     "reject_late_breakouts", "use_perp_min_breakout_bp", "use_perp_min_body_ratio",
     "use_perp_min_close_strength", "use_perp_max_adverse_funding", "use_meme_max_insiders_filter",
     "use_meme_max_top1_filter", "use_meme_buy_ratio_filter", "use_meme_pool_age_filter", "use_meme_vol_1h_filter",
