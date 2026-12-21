@@ -16,7 +16,7 @@ from typing import Any, Dict, List
 DESK_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(DESK_DIR))
 
-from db import DATA_DIR, DeskDB, load_settings, opt_filter
+from db import DATA_DIR, DeskDB, apply_strategy_overrides, load_settings, opt_filter
 from feeds import (
     check_clock_drift_s,
     dexscreener_discover_solana_mints,
@@ -133,6 +133,7 @@ class TradingDeskDaemon:
         if self.settings.get("mode", "PAPER") != "PAPER":
             raise RuntimeError("Refusing to start non-PAPER mode without STEP 15 sign-off.")
         self.db = DeskDB()
+        apply_strategy_overrides(self.settings, self.db)
         self.gov = RiskGovernor(self.db, self.settings)
         self.scout = ScoutAgent(self.db, self.settings)
         self.verifier = VerifierAgent(self.db, self.settings)
@@ -222,9 +223,18 @@ class TradingDeskDaemon:
         except Exception as exc:
             log.warning("Copy outcome update skipped for %s: %s", mint[:8], exc)
 
+    def _refresh_strategy_overrides(self) -> None:
+        """Reload live HUD strategy overrides from desk.db in-place before each cycle."""
+        try:
+            base = load_settings()
+            apply_strategy_overrides(self.settings, self.db, base_settings=base)
+        except Exception as exc:
+            log.warning("Strategy override refresh skipped: %s", exc)
+
     def run_5m_cycle(self) -> Dict[str, Any]:
         self._cycle_count += 1
         t0 = time.time()
+        self._refresh_strategy_overrides()
         log.info("--- Starting 5m PAPER scan cycle #%d ---", self._cycle_count)
         macro_info = self._refresh_macro_regime()
 

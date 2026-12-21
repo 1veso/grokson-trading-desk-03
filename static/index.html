@@ -1948,6 +1948,249 @@
     box-shadow: 0 0 16px rgba(255, 31, 143, 0.42);
   }
   .hud-modal-btn-danger:hover:not(:disabled) { background: rgba(255, 31, 143, 0.42); }
+  /* ==================== STRATEGY CONTROL PANEL MODAL ==================== */
+  .strat-section-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 2px;
+    font-family: var(--font-display);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    color: var(--cyan);
+    text-transform: uppercase;
+  }
+  .strat-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font-family: var(--font-display);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+  .strat-pill.active {
+    background: rgba(0, 255, 157, 0.18);
+    border: 1px solid rgba(0, 255, 157, 0.7);
+    color: #9dffda;
+    box-shadow: 0 0 10px rgba(0, 255, 157, 0.25);
+  }
+  .strat-pill.custom {
+    background: rgba(255, 184, 77, 0.16);
+    border: 1px solid rgba(255, 184, 77, 0.65);
+    color: #ffd899;
+  }
+  .strat-pill.badge {
+    background: rgba(160, 102, 255, 0.18);
+    border: 1px solid rgba(160, 102, 255, 0.55);
+    color: #e0ccff;
+  }
+  .strat-preset-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .strat-preset-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: rgba(7, 13, 28, 0.85);
+    border: 1px solid rgba(0, 246, 255, 0.22);
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+  }
+  .strat-preset-card.is-active {
+    border-color: rgba(0, 255, 157, 0.78);
+    background: rgba(0, 255, 157, 0.07);
+    box-shadow: 0 0 14px rgba(0, 255, 157, 0.18), inset 0 0 10px rgba(0, 255, 157, 0.06);
+  }
+  .strat-preset-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .strat-preset-name {
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.9px;
+    color: var(--white-neon);
+  }
+  .strat-preset-stats {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #9ff7ff;
+  }
+  .strat-preset-desc {
+    font-size: 11px;
+    line-height: 1.4;
+    color: #b7cce0;
+  }
+  .strat-preset-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .strat-activate-btn {
+    font-family: var(--font-display);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.1px;
+    padding: 7px 14px;
+    min-height: 36px;
+    border-radius: 4px;
+    cursor: pointer;
+    touch-action: manipulation;
+    background: rgba(0, 246, 255, 0.14);
+    border: 1px solid rgba(0, 246, 255, 0.65);
+    color: var(--white-neon);
+    transition: transform .08s ease, background .15s ease;
+  }
+  .strat-activate-btn:hover:not(:disabled) { background: rgba(0, 246, 255, 0.28); }
+  .strat-activate-btn:active:not(:disabled) { transform: scale(0.97); }
+  .strat-activate-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+    border-color: rgba(0, 255, 157, 0.55);
+    background: rgba(0, 255, 157, 0.12);
+    color: #9dffda;
+  }
+  .strat-tf-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: rgba(7, 13, 28, 0.85);
+    border: 1px solid rgba(0, 246, 255, 0.2);
+  }
+  .strat-tf-seg {
+    display: inline-flex;
+    border: 1px solid rgba(0, 246, 255, 0.4);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .strat-tf-btn {
+    font-family: var(--font-display);
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    padding: 7px 14px;
+    min-height: 36px;
+    border: none;
+    background: rgba(4, 10, 24, 0.9);
+    color: #9ab4cc;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .strat-tf-btn.active {
+    background: rgba(0, 246, 255, 0.26);
+    color: var(--white-neon);
+    box-shadow: inset 0 0 10px rgba(0, 246, 255, 0.35);
+  }
+  .strat-toggle-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .strat-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 12px;
+    min-height: 46px;
+    border-radius: 6px;
+    background: rgba(7, 13, 28, 0.82);
+    border: 1px solid rgba(0, 246, 255, 0.16);
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    transition: border-color .14s ease, opacity .14s ease;
+  }
+  .strat-toggle-row:hover { border-color: rgba(0, 246, 255, 0.42); }
+  .strat-toggle-row.is-disabled {
+    opacity: 0.46;
+    cursor: not-allowed;
+  }
+  .strat-toggle-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .strat-toggle-lbl {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--white-neon);
+  }
+  .strat-toggle-sub {
+    font-size: 10px;
+    color: var(--text-muted);
+    line-height: 1.3;
+  }
+  .hud-switch {
+    position: relative;
+    display: inline-block;
+    width: 44px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+  .hud-switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+    position: absolute;
+  }
+  .hud-switch-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    transition: background .18s ease, border-color .18s ease, box-shadow .18s ease;
+  }
+  .hud-switch-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #c8d8e8;
+    transition: transform .18s ease, background .18s ease;
+  }
+  .hud-switch input:checked + .hud-switch-track {
+    background: rgba(0, 255, 157, 0.28);
+    border-color: rgba(0, 255, 157, 0.85);
+    box-shadow: 0 0 10px rgba(0, 255, 157, 0.35);
+  }
+  .hud-switch input:checked + .hud-switch-track::after {
+    transform: translateX(20px);
+    background: #00ff9d;
+  }
+  .strat-safety-footer {
+    padding: 8px 11px;
+    border-radius: 5px;
+    border: 1px solid rgba(0, 255, 157, 0.28);
+    background: rgba(0, 255, 157, 0.06);
+    font-size: 10px;
+    line-height: 1.45;
+    color: #b8ffe3;
+    letter-spacing: 0.4px;
+  }
   .edge-tag {
     display: inline-block;
     padding: 2px 7px;
@@ -4817,56 +5060,213 @@
     });
   }
 
-  // 7. ACTIVE STRATEGY & EDGES INSPECTOR POPUP
+  // 7. ACTIVE STRATEGY & EDGES LIVE CONTROL PANEL POPUP
+  const FALLBACK_STRATEGY_PRESETS = [
+    {
+      id: "g1_hybrid",
+      name: "G1 Hybrid",
+      badge: "RECOMMENDED",
+      stats: "+18.9R · PF 1.15 · 55.2% Dir1R",
+      summary: "15m LONG 20-bar breakouts + 15m SHORT EMA20 pullbacks · Closed 1h Coin & BTC gate · Midway tighten ON · Early cuts OFF",
+    },
+    {
+      id: "g1_long_only",
+      name: "G1 Long-Only",
+      badge: "CLEANEST EDGE",
+      stats: "+13.1R · PF 1.26 · Zero Short-Squeeze Drag",
+      summary: "15m LONG 20-bar breakouts only (perp SHORTs OFF) · Closed 1h Coin & BTC gate · ADX + Anti-Wick ON · Midway tighten ON",
+    },
+    {
+      id: "baseline_10spec",
+      name: "10-Spec Baseline",
+      badge: "HIGH FLOW",
+      stats: "High Trade Flow · Core Safety Only",
+      summary: "15m breakouts with optional entry filters OFF · Keeps hard stops, Risk Governor, Cost Gate & RugCheck ON",
+    },
+  ];
+
+  let strategyUpdating = false;
+
+  async function applyStrategyControl(payload, sourceBtn) {
+    if (strategyUpdating) return;
+    strategyUpdating = true;
+    const bodyEl = $("hudModalBody");
+    const savedScroll = bodyEl ? bodyEl.scrollTop : 0;
+    try {
+      const { ok, data } = await postJson("/api/control/strategy", payload, sourceBtn || null);
+      if (!ok || !data || data.ok === false) {
+        haptic("error");
+        showToast((data && data.error) || "STRATEGY UPDATE FAILED", true);
+        return;
+      }
+      haptic("confirm");
+      if (liveState && data.strategy_config) {
+        liveState.strategy_config = data.strategy_config;
+      }
+      showToast("STRATEGY UPDATED // APPLIES NEXT CYCLE", false);
+      await pollState();
+      _strategyRestoreScrollTop = savedScroll;
+      openStrategyModal();
+    } finally {
+      strategyUpdating = false;
+    }
+  }
+
+  let _strategyRestoreScrollTop = 0;
   function openStrategyModal() {
+    const restoreScrollTop = _strategyRestoreScrollTop;
+    _strategyRestoreScrollTop = 0;
     const cfg = (liveState && liveState.strategy_config) || {};
-    const onOff = (flag) => flag ? '<span class="edge-tag edge-on">ON</span>' : '<span class="edge-tag edge-off">OFF</span>';
+    const presets = (liveState && Array.isArray(liveState.strategy_presets) && liveState.strategy_presets.length)
+      ? liveState.strategy_presets
+      : FALLBACK_STRATEGY_PRESETS;
+    const activePreset = String(cfg.active_preset || "g1_hybrid");
+    const allowShorts = cfg.perp_allow_shorts !== false;
+    const curTf = String(cfg.perp_timeframe || cfg.timeframe || "15m");
+
+    const presetCardsHtml = presets.map((p) => {
+      const isActive = activePreset === p.id;
+      const titleStar = p.id === "g1_hybrid" ? " ★" : "";
+      return `
+        <div class="strat-preset-card ${isActive ? "is-active" : ""}" data-preset-card="${escModal(p.id)}">
+          <div class="strat-preset-top">
+            <div class="strat-preset-name">${escModal((p.name || p.id).toUpperCase())}${titleStar}</div>
+            <div style="display:flex;gap:5px;align-items:center;">
+              <span class="strat-pill badge">${escModal(p.badge || "PRESET")}</span>
+              ${isActive ? '<span class="strat-pill active">ACTIVE</span>' : ""}
+            </div>
+          </div>
+          <div class="strat-preset-stats">${escModal(p.stats || "")}</div>
+          <div class="strat-preset-desc">${escModal(p.summary || "")}</div>
+          <div class="strat-preset-actions">
+            <span style="font-size:10px;color:var(--text-muted);">Applies live on next scan cycle</span>
+            <button type="button" class="strat-activate-btn" data-activate-preset="${escModal(p.id)}" ${isActive ? "disabled" : ""}>${isActive ? "ACTIVE" : "ACTIVATE"}</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    const renderToggle = (key, label, sub, checked, disabled = false) => `
+      <label class="strat-toggle-row ${disabled ? "is-disabled" : ""}" data-toggle-row="${escModal(key)}">
+        <span class="strat-toggle-meta">
+          <span class="strat-toggle-lbl">${label}</span>
+          <span class="strat-toggle-sub">${sub}</span>
+        </span>
+        <span class="hud-switch">
+          <input type="checkbox" data-strategy-toggle="${escModal(key)}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} />
+          <span class="hud-switch-track"></span>
+        </span>
+      </label>
+    `;
+
+    const entryTogglesHtml = [
+      renderToggle("perp_allow_shorts", "Allow Perp SHORTs", "Disable to run LONG-only 15m breakouts with zero short-squeeze drag", allowShorts),
+      renderToggle("use_short_pullback_ema", "SHORT EMA20 Pullback Mode", allowShorts ? "Enter SHORTs on 15m EMA20 bounce rejection instead of chasing lows" : "Dimmed while Perp SHORTs are OFF", cfg.use_short_pullback_ema !== false, !allowShorts),
+      renderToggle("perp_htf_trend_filter", "Closed 1h Coin Trend Gate", "Require coin's closed 1h EMA20 + 3h slope to align with trade side", cfg.perp_htf_trend_filter !== false),
+      renderToggle("use_btc_htf_trend_gate", "Closed 1h BTC Trend Gate", "Require BTC closed 1h EMA20 + 3h slope to agree with trade side", cfg.use_btc_htf_trend_gate !== false),
+      renderToggle("use_perp_adx_chop_filter", "ADX(14) Chop Filter", "Skip ranging/choppy perp breakouts when ADX(14) < 18", cfg.use_perp_adx_chop_filter !== false),
+      renderToggle("use_perp_anti_wick_filter", "Anti-Wick Filter", "Skip breakouts with rejection wick > 45% of candle range", cfg.use_perp_anti_wick_filter !== false),
+    ].join("");
+
+    const exitTogglesHtml = [
+      renderToggle("use_midway_risk_reduction", "Midway Risk Reduction (+0.65R → -0.35R)", "Tighten stop to -0.35R once trade reaches +0.65R", cfg.use_midway_risk_reduction !== false),
+      renderToggle("use_failed_breakout_exit", "Failed Breakout Early Cut", "Exit within 2 bars if drawdown hits -0.35R (backtest: OFF recommended)", Boolean(cfg.use_failed_breakout_exit)),
+      renderToggle("use_early_stall_exit", "Early Stall Cut", "Exit after 6 bars if unrealized gain < +0.20R (backtest: OFF recommended)", Boolean(cfg.use_early_stall_exit)),
+    ].join("");
+
+    const activeStatusPill = activePreset === "custom"
+      ? '<span class="strat-pill custom">CUSTOM</span>'
+      : `<span class="strat-pill active">${escModal(activePreset.toUpperCase().replace(/_/g, " "))}</span>`;
+
     openHudModal({
-      title: "ACTIVE STRATEGY & EDGES // G1 HYBRID",
+      title: "STRATEGY & EDGES // LIVE CONTROL PANEL",
       tone: "violet",
       bodyHtml: `
         <div class="hud-modal-notice">
           <b>${escModal(cfg.name || "G1 Hybrid (15m L:BO / S:Pullback + Closed 1h Gate)")}</b><br/>
-          Mode: <b>${escModal(cfg.mode || (liveState && liveState.mode) || "PAPER")}</b> · Taker Fee: <b>${Number(cfg.hl_taker_fee_bp ?? 4.5).toFixed(1)} bp</b> · Meme Stop: <b>${Number(cfg.meme_stop_pct ?? 8.0).toFixed(1)}%</b>
+          Mode: <b>${escModal(cfg.mode || (liveState && liveState.mode) || "PAPER")}</b> · Stop: <b>${Number(cfg.atr_stop_mult ?? 1.5).toFixed(1)}x ATR (${Number(cfg.stop_min_pct ?? 1.0).toFixed(1)}%–${Number(cfg.stop_max_pct ?? 3.0).toFixed(1)}%)</b> · Time: <b>${cfg.time_bars ?? 16} bars</b> · Fee: <b>${Number(cfg.hl_taker_fee_bp ?? 4.5).toFixed(1)} bp</b>
         </div>
-        <div class="hud-modal-kv-grid">
-          <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">PERP TIMEFRAME / LOOKBACK</div>
-            <div class="hud-modal-kv-val">${escModal(cfg.timeframe || "15m")} · ${cfg.preceding_bars ?? 20}-bar LONG BO</div>
+
+        <div class="strat-section-hdr">
+          <span>RECOMMENDED STRATEGIES</span>
+          ${activeStatusPill}
+        </div>
+        <div class="strat-preset-grid">
+          ${presetCardsHtml}
+        </div>
+
+        <div class="strat-section-hdr">
+          <span>PERP TIMEFRAME</span>
+          <span style="font-size:9.5px;color:var(--text-muted);font-family:var(--font-mono);">NEXT CYCLE LIVE</span>
+        </div>
+        <div class="strat-tf-bar">
+          <div class="strat-toggle-meta">
+            <span class="strat-toggle-lbl">Candle Timeframe</span>
+            <span class="strat-toggle-sub">15m recommended for G1 Hybrid; 5m for faster scanning</span>
           </div>
-          <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">SHORT ENTRY EDGE</div>
-            <div class="hud-modal-kv-val">EMA${cfg.short_pullback_ema_period ?? 20} Pullback ${onOff(cfg.use_short_pullback_ema !== false)}</div>
+          <div class="strat-tf-seg" role="group" aria-label="Perp Timeframe">
+            <button type="button" class="strat-tf-btn ${curTf === "15m" ? "active" : ""}" data-strategy-tf="15m">15m</button>
+            <button type="button" class="strat-tf-btn ${curTf === "5m" ? "active" : ""}" data-strategy-tf="5m">5m</button>
           </div>
-          <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">HTF TREND GATE</div>
-            <div class="hud-modal-kv-val">Closed ${escModal(cfg.htf_timeframe || "1h")} Coin + BTC ${onOff(cfg.use_btc_htf_trend_gate !== false)}</div>
-          </div>
-          <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">ATR STOP &amp; TIME EXIT</div>
-            <div class="hud-modal-kv-val">${Number(cfg.atr_stop_mult ?? 1.5).toFixed(1)}x ATR (${Number(cfg.stop_min_pct ?? 1.0).toFixed(1)}%–${Number(cfg.stop_max_pct ?? 3.0).toFixed(1)}%) · ${cfg.time_bars ?? 16} bars</div>
-          </div>
-          <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">MIDWAY RISK REDUCTION</div>
-            <div class="hud-modal-kv-val">+${Number(cfg.midway_reduce_r ?? 0.65).toFixed(2)}R → ${Number(cfg.midway_stop_r ?? -0.35).toFixed(2)}R ${onOff(cfg.use_midway_risk_reduction !== false)}</div>
-          </div>
-          <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">STEPPED RUNNER TRAIL</div>
-            <div class="hud-modal-kv-val">BE +${Number(cfg.breakeven_r ?? 1.0).toFixed(1)}R · Trail +${Number(cfg.trail_activation_r ?? 1.4).toFixed(1)}R · Partial +${Number(cfg.partial_r ?? 2.0).toFixed(1)}R</div>
-          </div>
-          <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">EARLY CUTS (DISABLED)</div>
-            <div class="hud-modal-kv-val">Failed BO ${onOff(Boolean(cfg.use_failed_breakout_exit))} · Early Stall ${onOff(Boolean(cfg.use_early_stall_exit))}</div>
-          </div>
-          <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">RISK GOVERNOR CAPS</div>
-            <div class="hud-modal-kv-val">Daily Loss ${Number(cfg.pause_at_daily_loss_pct ?? 1.0).toFixed(1)}% · Same-Side Cap ${cfg.max_same_side_perps ?? 0}</div>
-          </div>
+        </div>
+
+        <div class="strat-section-hdr">
+          <span>PERP DIRECTION &amp; ENTRIES</span>
+        </div>
+        <div class="strat-toggle-group">
+          ${entryTogglesHtml}
+        </div>
+
+        <div class="strat-section-hdr">
+          <span>EXIT MANAGEMENT</span>
+        </div>
+        <div class="strat-toggle-group">
+          ${exitTogglesHtml}
+        </div>
+
+        <div class="strat-safety-footer">
+          <b>LOCKED ON:</b> PAPER MODE · HARD STOPS · RISK GOVERNOR · COST GATE · RUGCHECK · DE TAX
         </div>
       `,
-      footerHtml: `<button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-primary">CLOSE</button>`,
-      onMount: () => {
+      footerHtml: `
+        <button id="modalBtnResetStrategy" type="button" class="hud-modal-btn hud-modal-btn-cancel" style="margin-right:auto;">RESET TO DEFAULTS</button>
+        <button id="modalBtnCancel" type="button" class="hud-modal-btn hud-modal-btn-primary">CLOSE</button>
+      `,
+      onMount: (box) => {
+        const bodyEl = $("hudModalBody");
+        if (bodyEl && restoreScrollTop > 0) {
+          bodyEl.scrollTop = restoreScrollTop;
+        }
         $("modalBtnCancel").addEventListener("click", () => { haptic("tap"); closeHudModal(); });
+        $("modalBtnResetStrategy").addEventListener("click", (ev) => {
+          haptic("tap");
+          applyStrategyControl({ reset: true }, ev.currentTarget);
+        });
+        box.querySelectorAll("[data-activate-preset]").forEach((btn) => {
+          btn.addEventListener("click", (ev) => {
+            const presetId = ev.currentTarget.getAttribute("data-activate-preset");
+            if (!presetId) return;
+            haptic("tap");
+            applyStrategyControl({ preset: presetId }, ev.currentTarget);
+          });
+        });
+        box.querySelectorAll("[data-strategy-tf]").forEach((btn) => {
+          btn.addEventListener("click", (ev) => {
+            const tf = ev.currentTarget.getAttribute("data-strategy-tf");
+            if (!tf || tf === curTf) return;
+            haptic("tap");
+            applyStrategyControl({ toggles: { perp_timeframe: tf } }, ev.currentTarget);
+          });
+        });
+        box.querySelectorAll("[data-strategy-toggle]").forEach((inp) => {
+          inp.addEventListener("change", (ev) => {
+            const key = ev.currentTarget.getAttribute("data-strategy-toggle");
+            if (!key) return;
+            const val = Boolean(ev.currentTarget.checked);
+            haptic("tap");
+            applyStrategyControl({ toggles: { [key]: val } }, ev.currentTarget);
+          });
+        });
       },
     });
   }

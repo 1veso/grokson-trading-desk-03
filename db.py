@@ -513,3 +513,139 @@ def opt_filter(settings: Dict[str, Any], name: str) -> bool:
         if legacy is not None:
             return bool(legacy)
     return False
+
+
+# ---------------------------------------------------------------------------
+# Live HUD strategy overrides (persisted in desk.db meta table so container
+# restarts keep operator settings and settings.yaml stays clean for git pull).
+# ---------------------------------------------------------------------------
+STRATEGY_OVERRIDES_META_KEY = "strategy_overrides_json"
+
+# Maps allowlisted override key -> (section_name, value_kind).
+# Core safety gates (mode, hard stops, Risk Governor, Cost Gate, RugCheck,
+# Token-2022, German tax ledger) are deliberately excluded and non-overridable.
+STRATEGY_OVERRIDE_SCHEMA: Dict[str, tuple[str, str]] = {
+    "perp_allow_shorts": ("scout", "bool"),
+    "perp_timeframe": ("scout", "timeframe"),
+    "preceding_bars": ("scout", "int"),
+    "perp_stop_min_pct": ("scout", "float"),
+    "perp_stop_max_pct": ("scout", "float"),
+    "time_bars": ("exits", "int"),
+    "perp_htf_trend_filter": ("optional_entry_filters", "bool"),
+    "use_btc_htf_trend_gate": ("optional_entry_filters", "bool"),
+    "use_short_pullback_ema": ("optional_entry_filters", "bool"),
+    "use_perp_adx_chop_filter": ("optional_entry_filters", "bool"),
+    "use_perp_anti_wick_filter": ("optional_entry_filters", "bool"),
+    "use_midway_risk_reduction": ("perp_exit", "bool"),
+    "use_failed_breakout_exit": ("perp_exit", "bool"),
+    "use_early_stall_exit": ("perp_exit", "bool"),
+}
+
+
+def _coerce_override_value(key: str, raw: Any) -> tuple[bool, Any]:
+    spec = STRATEGY_OVERRIDE_SCHEMA.get(key)
+    if not spec:
+        return False, None
+    _, kind = spec
+    if kind == "bool":
+        if isinstance(raw, bool):
+            return True, raw
+        return False, None
+    if kind == "timeframe":
+        val = str(raw or "").strip().lower()
+        if val in ("15m", "5m"):
+            return True, val
+        return False, None
+    if kind == "int":
+        if isinstance(raw, bool):
+            return False, None
+        try:
+            iv = int(raw)
+        except (TypeError, ValueError):
+            return False, None
+        if key == "preceding_bars" and not (5 <= iv <= 60):
+            return False, None
+        if key == "time_bars" and not (4 <= iv <= 96):
+            return False, None
+        return True, iv
+    if kind == "float":
+        if isinstance(raw, bool):
+            return False, None
+        try:
+            fv = float(raw)
+        except (TypeError, ValueError):
+            return False, None
+        if key == "perp_stop_min_pct" and not (0.002 <= fv <= 0.05):
+            return False, None
+        if key == "perp_stop_max_pct" and not (0.005 <= fv <= 0.15):
+            return False, None
+        return True, fv
+    return False, None
+
+
+def get_strategy_overrides(db_or_meta: Any) -> Dict[str, Any]:
+    """Read and sanitize persisted strategy overrides from a DeskDB or meta dict."""
+    raw_val: Any = None
+    if isinstance(db_or_meta, DeskDB):
+        raw_val = db_or_meta.get_meta(STRATEGY_OVERRIDES_META_KEY, "")
+    elif isinstance(db_or_meta, dict):
+        if STRATEGY_OVERRIDES_META_KEY in db_or_meta:
+            raw_val = db_or_meta.get(STRATEGY_OVERRIDES_META_KEY, "")
+        else:
+            raw_val = db_or_meta
+    if isinstance(raw_val, str):
+        if not raw_val.strip():
+            return {}
+        try:
+            parsed = json.loads(raw_val)
+        except Exception:
+            return {}
+    elif isinstance(raw_val, dict):
+        parsed = raw_val
+    else:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    cleaned: Dict[str, Any] = {}
+    for k, v in parsed.items():
+        ok, coerced = _coerce_override_value(str(k), v)
+        if ok:
+            cleaned[str(k)] = coerced
+    return cleaned
+
+
+def apply_strategy_overrides(
+    settings: Dict[str, Any],
+    db_or_meta: Any,
+    *,
+    base_settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Overlay allowlisted DB strategy overrides onto settings IN-PLACE.
+
+    Mutating nested dicts in-place preserves references held by agents
+    (e.g. ScoutAgent.cfg = settings['scout']). When base_settings is provided,
+    all overridable keys are first reset to base_settings so clearing overrides
+    reverts cleanly without restarting Docker.
+    """
+    if base_settings is not None:
+        for key, (section, _) in STRATEGY_OVERRIDE_SCHEMA.items():
+            base_sec = base_settings.get(section)
+            target_sec = settings.setdefault(section, {})
+            if isinstance(base_sec, dict) and key in base_sec:
+                target_sec[key] = base_sec[key]
+            elif key in target_sec:
+                del target_sec[key]
+
+    overrides = get_strategy_overrides(db_or_meta)
+    for key, val in overrides.items():
+        section, _ = STRATEGY_OVERRIDE_SCHEMA[key]
+        target_sec = settings.setdefault(section, {})
+        target_sec[key] = val
+    return settings
+
+
+def load_settings_with_overrides(db_or_meta: Any, path: Path = SETTINGS_PATH) -> Dict[str, Any]:
+    """Load settings.yaml and apply persisted DB strategy overrides."""
+    cfg = load_settings(path=path)
+    return apply_strategy_overrides(cfg, db_or_meta)
+

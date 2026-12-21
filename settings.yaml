@@ -40,6 +40,7 @@ exits:
 scout:
   refresh: "5m"
   perp_timeframe: "15m"
+  perp_allow_shorts: true
   preceding_bars: 20
   rel_vol_min: 1.4
   perp_min_breakout_bp: 10.0

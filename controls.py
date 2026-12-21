@@ -8,7 +8,18 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
-from db import DeskDB, KILL_FILE, SETTINGS_PATH, _env_value
+from db import (
+    DeskDB,
+    KILL_FILE,
+    SETTINGS_PATH,
+    STRATEGY_OVERRIDES_META_KEY,
+    STRATEGY_OVERRIDE_SCHEMA,
+    _coerce_override_value,
+    _env_value,
+    apply_strategy_overrides,
+    get_strategy_overrides,
+    load_settings,
+)
 from governor import RiskGovernor
 from payouts import send_telegram_alert
 
@@ -353,3 +364,341 @@ def manual_close_position(db, settings, position_id, exit_price_override=None,
     return {"ok": True, "position_id": pos["id"], "symbol": pos["symbol"], "lane": pos["lane"], "side": side,
             "exit_price": evt["exit_price"], "net_pnl_usd": evt["net_pnl_usd"], "equity": equity,
             "exit_reason": "MANUAL_CLOSE", "price_source": src, "mode": mode}
+
+
+# ---------------------------------------------------------------------------
+# Live HUD Strategy Presets & Toggle Controls (persisted in desk.db meta)
+# ---------------------------------------------------------------------------
+FORBIDDEN_STRATEGY_KEYS = frozenset({
+    "mode",
+    "use_rugcheck_no_danger",
+    "use_token2022_extension_filter",
+    "pause_at_daily_loss",
+    "risk_per_trade",
+    "size_caps",
+    "total_open_risk_cap",
+    "open_risk_cap_by_lane",
+    "open_positions_max",
+    "open_positions_max_by_lane",
+    "max_same_side_perps",
+    "perp_leverage",
+    "cost_gate",
+    "tax",
+    "hl_address",
+    "solana_hot_wallet_address",
+    "paper_equity",
+})
+
+API_TOGGLABLE_KEYS = frozenset({
+    "perp_allow_shorts",
+    "perp_htf_trend_filter",
+    "use_btc_htf_trend_gate",
+    "use_short_pullback_ema",
+    "use_perp_adx_chop_filter",
+    "use_perp_anti_wick_filter",
+    "use_midway_risk_reduction",
+    "use_failed_breakout_exit",
+    "use_early_stall_exit",
+    "perp_timeframe",
+})
+
+STRATEGY_PRESETS: Dict[str, Dict[str, Any]] = {
+    "g1_hybrid": {
+        "id": "g1_hybrid",
+        "name": "G1 Hybrid",
+        "badge": "RECOMMENDED",
+        "stats": "+18.9R · PF 1.15 · 55.2% Dir1R",
+        "summary": "15m LONG 20-bar breakouts + 15m SHORT EMA20 pullbacks · Closed 1h Coin & BTC gate · Midway tighten ON · Early cuts OFF",
+        "settings": {
+            "perp_timeframe": "15m",
+            "preceding_bars": 20,
+            "time_bars": 16,
+            "perp_stop_min_pct": 0.010,
+            "perp_stop_max_pct": 0.030,
+            "perp_allow_shorts": True,
+            "perp_htf_trend_filter": True,
+            "use_btc_htf_trend_gate": True,
+            "use_short_pullback_ema": True,
+            "use_perp_adx_chop_filter": True,
+            "use_perp_anti_wick_filter": True,
+            "use_midway_risk_reduction": True,
+            "use_failed_breakout_exit": False,
+            "use_early_stall_exit": False,
+        },
+    },
+    "g1_long_only": {
+        "id": "g1_long_only",
+        "name": "G1 Long-Only",
+        "badge": "CLEANEST EDGE",
+        "stats": "+13.1R · PF 1.26 · Zero Short-Squeeze Drag",
+        "summary": "15m LONG 20-bar breakouts only (perp SHORTs OFF) · Closed 1h Coin & BTC gate · ADX + Anti-Wick ON · Midway tighten ON",
+        "settings": {
+            "perp_timeframe": "15m",
+            "preceding_bars": 20,
+            "time_bars": 16,
+            "perp_stop_min_pct": 0.010,
+            "perp_stop_max_pct": 0.030,
+            "perp_allow_shorts": False,
+            "perp_htf_trend_filter": True,
+            "use_btc_htf_trend_gate": True,
+            "use_short_pullback_ema": True,
+            "use_perp_adx_chop_filter": True,
+            "use_perp_anti_wick_filter": True,
+            "use_midway_risk_reduction": True,
+            "use_failed_breakout_exit": False,
+            "use_early_stall_exit": False,
+        },
+    },
+    "baseline_10spec": {
+        "id": "baseline_10spec",
+        "name": "10-Spec Baseline",
+        "badge": "HIGH FLOW",
+        "stats": "High Trade Flow · Core Safety Only",
+        "summary": "15m breakouts with optional entry filters OFF · Keeps hard stops, Risk Governor, Cost Gate & RugCheck ON",
+        "settings": {
+            "perp_timeframe": "15m",
+            "preceding_bars": 20,
+            "time_bars": 16,
+            "perp_stop_min_pct": 0.010,
+            "perp_stop_max_pct": 0.030,
+            "perp_allow_shorts": True,
+            "perp_htf_trend_filter": False,
+            "use_btc_htf_trend_gate": False,
+            "use_short_pullback_ema": False,
+            "use_perp_adx_chop_filter": False,
+            "use_perp_anti_wick_filter": False,
+            "use_midway_risk_reduction": True,
+            "use_failed_breakout_exit": False,
+            "use_early_stall_exit": False,
+        },
+    },
+}
+
+STRATEGY_PRESETS_ORDER = ("g1_hybrid", "g1_long_only", "baseline_10spec")
+
+
+def _extract_effective_strategy_values(settings: Dict[str, Any]) -> Dict[str, Any]:
+    scout_cfg = settings.get("scout") or {}
+    exits_cfg = settings.get("exits") or {}
+    opt_cfg = settings.get("optional_entry_filters") or {}
+    pexit_cfg = settings.get("perp_exit") or {}
+    return {
+        "perp_timeframe": str(scout_cfg.get("perp_timeframe", "15m")),
+        "preceding_bars": int(scout_cfg.get("preceding_bars", 20)),
+        "time_bars": int(exits_cfg.get("time_bars", 16)),
+        "perp_stop_min_pct": round(float(scout_cfg.get("perp_stop_min_pct", 0.010)), 6),
+        "perp_stop_max_pct": round(float(scout_cfg.get("perp_stop_max_pct", 0.030)), 6),
+        "perp_allow_shorts": bool(scout_cfg.get("perp_allow_shorts", True)),
+        "perp_htf_trend_filter": bool(opt_cfg.get("perp_htf_trend_filter", True)),
+        "use_btc_htf_trend_gate": bool(opt_cfg.get("use_btc_htf_trend_gate", True)),
+        "use_short_pullback_ema": bool(opt_cfg.get("use_short_pullback_ema", True)),
+        "use_perp_adx_chop_filter": bool(opt_cfg.get("use_perp_adx_chop_filter", True)),
+        "use_perp_anti_wick_filter": bool(opt_cfg.get("use_perp_anti_wick_filter", True)),
+        "use_midway_risk_reduction": bool(pexit_cfg.get("use_midway_risk_reduction", True)),
+        "use_failed_breakout_exit": bool(pexit_cfg.get("use_failed_breakout_exit", False)),
+        "use_early_stall_exit": bool(pexit_cfg.get("use_early_stall_exit", False)),
+    }
+
+
+def detect_active_preset(settings: Dict[str, Any]) -> str:
+    """Return the matching preset ID from STRATEGY_PRESETS, or 'custom'."""
+    eff = _extract_effective_strategy_values(settings)
+    for pid in STRATEGY_PRESETS_ORDER:
+        preset_vals = STRATEGY_PRESETS[pid]["settings"]
+        matched = True
+        for k, expected in preset_vals.items():
+            actual = eff.get(k)
+            if isinstance(expected, float):
+                if abs(float(actual or 0.0) - expected) > 1e-6:
+                    matched = False
+                    break
+            elif actual != expected:
+                matched = False
+                break
+        if matched:
+            return pid
+    return "custom"
+
+
+def get_strategy_presets_list() -> List[Dict[str, Any]]:
+    return [
+        {
+            "id": STRATEGY_PRESETS[pid]["id"],
+            "name": STRATEGY_PRESETS[pid]["name"],
+            "badge": STRATEGY_PRESETS[pid]["badge"],
+            "stats": STRATEGY_PRESETS[pid]["stats"],
+            "summary": STRATEGY_PRESETS[pid]["summary"],
+            "settings": dict(STRATEGY_PRESETS[pid]["settings"]),
+        }
+        for pid in STRATEGY_PRESETS_ORDER
+    ]
+
+
+def build_strategy_config(
+    settings: Dict[str, Any],
+    overrides: Dict[str, Any] | None = None,
+) -> Dict[str, Any]:
+    """Build the HUD strategy_config payload reflecting live settings + DB overrides."""
+    scout_cfg = settings.get("scout") or {}
+    exits_cfg = settings.get("exits") or {}
+    pexit_cfg = settings.get("perp_exit") or {}
+    eff = _extract_effective_strategy_values(settings)
+    active_preset = detect_active_preset(settings)
+    name_map = {
+        "g1_hybrid": "G1 Hybrid (15m L:BO / S:Pullback + Closed 1h Gate)",
+        "g1_long_only": "G1 Long-Only (15m LONG Breakouts + Closed 1h Gate)",
+        "baseline_10spec": "10-Spec High-Frequency Baseline (Core Safety Only)",
+        "custom": "Custom Strategy Configuration",
+    }
+    daily_loss_limit_pct = round(float(settings.get("pause_at_daily_loss", 0.01)) * 100.0, 2)
+    ov = dict(overrides or {})
+    return {
+        "name": name_map.get(active_preset, "Custom Strategy Configuration"),
+        "active_preset": active_preset,
+        "has_overrides": bool(ov),
+        "overrides": ov,
+        "mode": str(settings.get("mode", "PAPER")).upper(),
+        "timeframe": eff["perp_timeframe"],
+        "perp_timeframe": eff["perp_timeframe"],
+        "preceding_bars": eff["preceding_bars"],
+        "time_bars": int(exits_cfg.get("time_bars", eff["time_bars"])),
+        "atr_stop_mult": float(scout_cfg.get("perp_atr_stop_mult", 1.5)),
+        "stop_min_pct": round(eff["perp_stop_min_pct"] * 100.0, 2),
+        "stop_max_pct": round(eff["perp_stop_max_pct"] * 100.0, 2),
+        "perp_allow_shorts": eff["perp_allow_shorts"],
+        "perp_htf_trend_filter": eff["perp_htf_trend_filter"],
+        "use_btc_htf_trend_gate": eff["use_btc_htf_trend_gate"],
+        "use_short_pullback_ema": eff["use_short_pullback_ema"],
+        "use_perp_adx_chop_filter": eff["use_perp_adx_chop_filter"],
+        "use_perp_anti_wick_filter": eff["use_perp_anti_wick_filter"],
+        "short_pullback_ema_period": int(scout_cfg.get("short_pullback_ema_period", 20)),
+        "htf_timeframe": str(scout_cfg.get("htf_timeframe", "1h")),
+        "hl_taker_fee_bp": float(settings.get("hl_taker_fee_bp", 4.5)),
+        "meme_stop_pct": round(float(scout_cfg.get("meme_stop_pct", 0.08)) * 100.0, 2),
+        "max_same_side_perps": int(settings.get("max_same_side_perps", 0)),
+        "pause_at_daily_loss_pct": daily_loss_limit_pct,
+        "use_midway_risk_reduction": eff["use_midway_risk_reduction"],
+        "midway_reduce_r": float(pexit_cfg.get("midway_reduce_r", 0.65)),
+        "midway_stop_r": float(pexit_cfg.get("midway_stop_r", -0.35)),
+        "use_failed_breakout_exit": eff["use_failed_breakout_exit"],
+        "use_early_stall_exit": eff["use_early_stall_exit"],
+        "breakeven_r": float(pexit_cfg.get("breakeven_r", 1.0)),
+        "trail_activation_r": float(pexit_cfg.get("trail_activation_r", 1.4)),
+        "partial_r": float(pexit_cfg.get("partial_r", 2.0)),
+        "runner_trail_r": float(pexit_cfg.get("runner_trail_r", 0.45)),
+    }
+
+
+def handle_control_strategy(
+    db: DeskDB,
+    payload: Any,
+    *,
+    settings_path: Path = SETTINGS_PATH,
+) -> tuple[int, Dict[str, Any]]:
+    """Apply a recommended strategy preset, individual allowlisted toggles, or reset to defaults.
+
+    Persists overrides in desk.db meta (never mutating settings.yaml) so updates
+    apply live on the next cycle without Docker restart or dirtying git pull.
+    """
+    if not isinstance(payload, dict) or not payload:
+        return 400, {"ok": False, "error": "JSON object with preset, toggles, or reset: true is required"}
+
+    # Reject any attempt to sneak forbidden/safety keys at top level
+    for k in payload.keys():
+        if str(k) in FORBIDDEN_STRATEGY_KEYS:
+            return 403, {"ok": False, "error": f"Safety key '{k}' is locked ON and cannot be modified via API"}
+
+    allowed_top = {"preset", "toggles", "reset"}
+    unknown_top = [str(k) for k in payload.keys() if str(k) not in allowed_top]
+    if unknown_top:
+        return 400, {"ok": False, "error": f"Unknown payload field(s): {', '.join(unknown_top)}"}
+
+    # 1. Reset to settings.yaml defaults
+    if payload.get("reset") is True:
+        db.set_meta(STRATEGY_OVERRIDES_META_KEY, "{}")
+        settings = load_settings(path=settings_path)
+        cfg = build_strategy_config(settings, {})
+        db.log_event(
+            "hud",
+            "STRATEGY_UPDATED",
+            f"Strategy overrides reset to settings.yaml defaults (active_preset={cfg['active_preset']})",
+            level="INFO",
+        )
+        return 200, {
+            "ok": True,
+            "action": "reset",
+            "active_preset": cfg["active_preset"],
+            "overrides": {},
+            "strategy_config": cfg,
+        }
+
+    # 2. Apply recommended preset atomically
+    if "preset" in payload:
+        preset_id = str(payload.get("preset") or "").strip().lower()
+        if preset_id not in STRATEGY_PRESETS:
+            return 400, {
+                "ok": False,
+                "error": f"Unknown strategy preset '{preset_id}'. Valid presets: {', '.join(STRATEGY_PRESETS_ORDER)}",
+            }
+        preset_settings = dict(STRATEGY_PRESETS[preset_id]["settings"])
+        db.set_meta(STRATEGY_OVERRIDES_META_KEY, json.dumps(preset_settings, sort_keys=True))
+        settings = load_settings(path=settings_path)
+        apply_strategy_overrides(settings, preset_settings)
+        cfg = build_strategy_config(settings, preset_settings)
+        db.log_event(
+            "hud",
+            "STRATEGY_UPDATED",
+            f"Strategy preset activated: {preset_id} ({STRATEGY_PRESETS[preset_id]['name']})",
+            level="INFO",
+        )
+        return 200, {
+            "ok": True,
+            "action": "preset",
+            "preset": preset_id,
+            "active_preset": cfg["active_preset"],
+            "overrides": preset_settings,
+            "strategy_config": cfg,
+        }
+
+    # 3. Update one or more allowlisted toggles
+    if "toggles" in payload:
+        toggles = payload.get("toggles")
+        if not isinstance(toggles, dict) or not toggles:
+            return 400, {"ok": False, "error": "'toggles' must be a non-empty JSON object"}
+
+        validated: Dict[str, Any] = {}
+        for raw_k, raw_v in toggles.items():
+            k = str(raw_k)
+            if k in FORBIDDEN_STRATEGY_KEYS:
+                return 403, {"ok": False, "error": f"Safety key '{k}' is locked ON and cannot be modified via API"}
+            if k not in API_TOGGLABLE_KEYS:
+                return 400, {"ok": False, "error": f"Unknown or non-togglable strategy key: '{k}'"}
+            ok, coerced = _coerce_override_value(k, raw_v)
+            if not ok:
+                expected_hint = "'15m' or '5m'" if k == "perp_timeframe" else "boolean true/false"
+                return 400, {"ok": False, "error": f"Invalid value for '{k}': expected {expected_hint}"}
+            validated[k] = coerced
+
+        current = get_strategy_overrides(db)
+        current.update(validated)
+        db.set_meta(STRATEGY_OVERRIDES_META_KEY, json.dumps(current, sort_keys=True))
+        settings = load_settings(path=settings_path)
+        apply_strategy_overrides(settings, current)
+        cfg = build_strategy_config(settings, current)
+        changed_summary = ", ".join(f"{k}={v}" for k, v in sorted(validated.items()))
+        db.log_event(
+            "hud",
+            "STRATEGY_UPDATED",
+            f"Strategy toggles updated: {changed_summary} (active_preset={cfg['active_preset']})",
+            level="INFO",
+        )
+        return 200, {
+            "ok": True,
+            "action": "toggles",
+            "changed": validated,
+            "active_preset": cfg["active_preset"],
+            "overrides": current,
+            "strategy_config": cfg,
+        }
+
+    return 400, {"ok": False, "error": "Expected 'preset', 'toggles', or 'reset': true"}

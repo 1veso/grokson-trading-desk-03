@@ -15,12 +15,12 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
 
-from db import DATA_DIR, DESK_ROOT, KILL_FILE, DeskDB, load_settings
+from db import DATA_DIR, DESK_ROOT, KILL_FILE, DeskDB, apply_strategy_overrides, get_strategy_overrides, load_settings
 DB_PATH = DATA_DIR / "desk.db"
 from governor import RiskGovernor
 from agents.monitor import MonitorAgent
 from agents.reporter import ReporterAgent
-from controls import ManualCloseError, build_go_live_guard, handle_control_go_live, handle_control_lift_daily_loss, handle_control_pause, manual_close_position
+from controls import ManualCloseError, build_go_live_guard, build_strategy_config, get_strategy_presets_list, handle_control_go_live, handle_control_lift_daily_loss, handle_control_pause, handle_control_strategy, manual_close_position
 from payouts import execute_payout, get_payout_status
 import tax
 
@@ -332,6 +332,7 @@ def build_live_state() -> Dict[str, Any]:
     with _ro_connect() as conn:
         meta_rows = conn.execute("SELECT key, value FROM meta").fetchall()
         meta = {r["key"]: r["value"] for r in meta_rows}
+        apply_strategy_overrides(settings, meta)
 
         # Open positions + stop order status
         pos_rows = conn.execute(
@@ -583,36 +584,8 @@ def build_live_state() -> Dict[str, Any]:
             "tax_bucket": "§ 20 EStG (Termingeschäft)" if lane_c == "perp" else "§ 23 EStG (Private Spot)",
         })
 
-    scout_cfg = settings.get("scout") or {}
-    pexit_cfg = settings.get("perp_exit") or {}
-    opt_cfg = settings.get("optional_entry_filters") or {}
-    strategy_config = {
-        "name": "G1 Hybrid (15m L:BO / S:Pullback + Closed 1h Gate)",
-        "mode": mode,
-        "timeframe": str(scout_cfg.get("perp_timeframe", "15m")),
-        "preceding_bars": int(scout_cfg.get("preceding_bars", 20)),
-        "time_bars": int(scout_cfg.get("time_bars", 16)),
-        "atr_stop_mult": float(scout_cfg.get("perp_atr_stop_mult", 1.5)),
-        "stop_min_pct": round(float(scout_cfg.get("perp_stop_min_pct", 0.01)) * 100.0, 2),
-        "stop_max_pct": round(float(scout_cfg.get("perp_stop_max_pct", 0.03)) * 100.0, 2),
-        "use_short_pullback_ema": bool(opt_cfg.get("use_short_pullback_ema", True)),
-        "short_pullback_ema_period": int(scout_cfg.get("short_pullback_ema_period", 20)),
-        "use_btc_htf_trend_gate": bool(opt_cfg.get("use_btc_htf_trend_gate", True)),
-        "htf_timeframe": str(scout_cfg.get("htf_timeframe", "1h")),
-        "hl_taker_fee_bp": float(settings.get("hl_taker_fee_bp", 4.5)),
-        "meme_stop_pct": round(float(scout_cfg.get("meme_stop_pct", 0.08)) * 100.0, 2),
-        "max_same_side_perps": int(settings.get("max_same_side_perps", 0)),
-        "pause_at_daily_loss_pct": daily_loss_limit_pct,
-        "use_midway_risk_reduction": bool(pexit_cfg.get("use_midway_risk_reduction", True)),
-        "midway_reduce_r": float(pexit_cfg.get("midway_reduce_r", 0.65)),
-        "midway_stop_r": float(pexit_cfg.get("midway_stop_r", -0.35)),
-        "use_failed_breakout_exit": bool(pexit_cfg.get("use_failed_breakout_exit", False)),
-        "use_early_stall_exit": bool(pexit_cfg.get("use_early_stall_exit", False)),
-        "breakeven_r": float(pexit_cfg.get("breakeven_r", 1.0)),
-        "trail_activation_r": float(pexit_cfg.get("trail_activation_r", 1.4)),
-        "partial_r": float(pexit_cfg.get("partial_r", 2.0)),
-        "runner_trail_r": float(pexit_cfg.get("runner_trail_r", 0.45)),
-    }
+    strategy_config = build_strategy_config(settings, get_strategy_overrides(meta))
+    strategy_presets = get_strategy_presets_list()
 
     # Equity curve: start -> closed trade realized steps -> live MTM point
     equity_curve: List[Dict[str, Any]] = []
@@ -746,6 +719,7 @@ def build_live_state() -> Dict[str, Any]:
         "halt_reason": ("Daily loss limit reached (" + f"{effective_daily_loss_pct:.2f}% >= {daily_loss_limit_pct:.2f}%" + ")") if daily_loss_halted else ("Kill switch engaged" if kill_switch else None),
         "can_lift_daily_loss": mode == "PAPER",
         "strategy_config": strategy_config,
+        "strategy_presets": strategy_presets,
         "recent_closed_trades": recent_closed_trades,
         "open_risk_pct": round(total_open_risk_pct * 100.0, 4),
         "total_open_risk_cap_pct": round(float(settings.get("total_open_risk_cap", 0.0075)) * 100.0, 4),
@@ -1027,6 +1001,16 @@ class DeskHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 400)
                 return
             status_code, res = handle_control_lift_daily_loss(db, gov, body.get("ack"))
+            self._send_json(res, status_code)
+            return
+
+        if parsed.path == "/api/control/strategy":
+            try:
+                body = self._read_json_body()
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+            status_code, res = handle_control_strategy(db, body)
             self._send_json(res, status_code)
             return
 

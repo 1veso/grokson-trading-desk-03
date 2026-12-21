@@ -165,6 +165,7 @@ class ScoutAgent:
         bar_age_s = max(0.0, (now_ms - int(signal_bar.get("T", now_ms))) / 1000.0)
         prev_bar = prior[-1]
         two_way = lane == "perp"
+        allow_shorts = bool(self.cfg.get("perp_allow_shorts", True))
         use_short_pullback = two_way and opt_filter(self.settings, "use_short_pullback_ema")
 
         ema20_seq = compute_ema_series([float(b["c"]) for b in closed], 20) if two_way else []
@@ -240,6 +241,8 @@ class ScoutAgent:
                 first_fail = f"no_breakout:close={close_px:.6g} in [L20={breakdown_low:.6g}(+{gap_lo:.1f}bp),H20={breakout_high:.6g}(-{gap_bp:.1f}bp)]"
             else:
                 first_fail = f"no_breakout:close={close_px:.6g}<=H20={breakout_high:.6g}(-{gap_bp:.1f}bp)"
+        elif lane == "perp" and side == "SHORT" and not allow_shorts:
+            first_fail = "shorts_disabled"
         elif ticket_kind == "BREAKOUT" and entry_setup != "SHORT_EMA20_PULLBACK" and rel_vol < float(self.cfg["rel_vol_min"]):
             first_fail = f"low_rel_vol:{rel_vol:.2f}x<{self.cfg['rel_vol_min']}x"
         elif ticket_kind == "BREAKOUT" and opt_filter(self.settings, "reject_late_breakouts") and alert_tag == "LATE":
