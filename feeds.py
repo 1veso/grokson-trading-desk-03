@@ -153,7 +153,12 @@ def dexscreener_token(mint: str, timeout: float = 12.0) -> Dict[str, Any]:
             resp = SESSION.get(DEXSCREENER_TOKEN_URL.format(mint=mint), timeout=_to_timeout(timeout))
             resp.raise_for_status()
             data = resp.json()
-            pairs = [p for p in (data.get("pairs") or []) if p.get("chainId") == "solana" and str(p.get("dexId") or "").lower() not in BONDING_CURVE_DEXES]
+            pairs = [
+                p for p in (data.get("pairs") or [])
+                if p.get("chainId") == "solana"
+                and str(p.get("dexId") or "").lower() not in BONDING_CURVE_DEXES
+                and ((p.get("baseToken") or {}).get("address") or "").strip() == mint
+            ]
             pairs.sort(key=lambda p: float((p.get("liquidity") or {}).get("usd") or 0.0), reverse=True)
             return {"mint": mint, "pairs": pairs, "raw": data, "fetched_at": time.time()}
         except Exception as exc:
@@ -228,7 +233,19 @@ def jupiter_sell_price(
         return None
 
 
-def jupiter_round_trip(mint: str, size_usd: float) -> Dict[str, Any]:
+def jupiter_implied_buy_price(size_usd: float, tokens_out: int, decimals: Optional[int]) -> Optional[float]:
+    """Compute implied executable UI buy price (USD/token) from Jupiter raw tokens_out and on-chain mint decimals."""
+    if size_usd <= 0 or tokens_out <= 0:
+        return None
+    if not isinstance(decimals, int) or isinstance(decimals, bool) or not (0 <= decimals <= 12):
+        return None
+    qty_ui = float(tokens_out) / (10 ** decimals)
+    if qty_ui <= 0.0:
+        return None
+    return float(size_usd) / qty_ui
+
+
+def jupiter_round_trip(mint: str, size_usd: float, decimals: Optional[int] = None) -> Dict[str, Any]:
     """Run live buy (USDC -> mint) and reverse sell (mint -> USDC) Jupiter quotes."""
     usdc_in = int(round(size_usd * 1_000_000))
     buy_q = jupiter_quote(USDC_MINT, mint, usdc_in)
@@ -241,10 +258,12 @@ def jupiter_round_trip(mint: str, size_usd: float) -> Dict[str, Any]:
     usdc_back = int(sell_q["outAmount"]) / 1_000_000.0
     round_trip_loss_bp = max(0.0, ((size_usd - usdc_back) / size_usd) * 10000.0) if size_usd > 0 else 9999.0
     sell_impact_pct = abs(float(sell_q.get("priceImpactPct") or 0.0)) * 100.0
+    implied_buy_px = jupiter_implied_buy_price(size_usd, tokens_out, decimals) if decimals is not None else None
     return {
         "ok": True,
         "size_usd": size_usd,
         "tokens_out": tokens_out,
+        "implied_buy_price": implied_buy_px,
         "usdc_back": round(usdc_back, 4),
         "round_trip_loss_bp": round(round_trip_loss_bp, 3),
         "sell_impact_pct": round(sell_impact_pct, 4),

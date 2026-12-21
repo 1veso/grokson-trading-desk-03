@@ -22,6 +22,7 @@ class MonitorAgent:
         self.active_positions: Dict[str, Dict[str, Any]] = {}
         self.missed_beats: Dict[str, int] = {}
         self._meme_partial_evt: Optional[Dict[str, Any]] = None
+        self._liq_drop_strikes: Dict[str, int] = {}
         self._jupiter_sell_quote_fn = jupiter_sell_price
         with self.db.connect() as conn:
             ab_shadow.ensure_schema(conn)
@@ -458,7 +459,23 @@ class MonitorAgent:
         snap = json.loads(pos["wallet_snap_json"]) if pos.get("wallet_snap_json") else {}
         reason = self._tripwire_reason(snap, current_price, current_liq_usd, current_dev_bal, current_holders_bal)
         if not reason:
+            self._liq_drop_strikes.pop(pos_id, None)
             return None
+        if reason == "LIQUIDITY_PULLED":
+            min_liq = float((self.settings.get("scout") or {}).get("meme_liq_min", 20000.0))
+            # If pool still reports healthy liquidity (>= meme_liq_min), require 2 consecutive polls
+            # so a single transient DexScreener glitch cannot falsely liquidate a healthy position.
+            if current_liq_usd >= min_liq:
+                strikes = self._liq_drop_strikes.get(pos_id, 0) + 1
+                self._liq_drop_strikes[pos_id] = strikes
+                if strikes < 2:
+                    self.db.log_event(
+                        "monitor", "LIQ_DROP_WARN",
+                        f"{pos['symbol']} liq=${current_liq_usd:,.0f} vs liq0=${float(snap.get('liq0') or 0):,.0f} (strike {strikes}/2)",
+                        level="WARN", symbol=pos["symbol"],
+                    )
+                    return None
+        self._liq_drop_strikes.pop(pos_id, None)
         evt = self._close_position(pos, 0.0 if reason == "POOL_GONE" else current_price, reason, int(pos["bars_held"]))
         self.active_positions.pop(pos_id, None)
         return evt

@@ -5,7 +5,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from db import DeskDB, load_settings
-from feeds import jupiter_round_trip
+from feeds import jupiter_implied_buy_price, jupiter_round_trip
 
 
 def walk_book(levels: List[Tuple[float, float]], target_usd: float) -> Dict[str, Any]:
@@ -115,11 +115,19 @@ class CostGateAgent:
         size_usd: float,
         reward_bp: float = 1200.0,
         network_priority_usd: float = 0.08,
+        expected_price_usd: Optional[float] = None,
+        decimals: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Page 5: Live Jupiter buy + reverse sell quote check with BLOCK:NO_SELL_QUOTE handling."""
+        """Page 5: Live Jupiter buy + reverse sell quote check with BLOCK:NO_SELL_QUOTE and entry-price sanity guard."""
         rt = jupiter_round_trip(mint, size_usd)
         if not rt["ok"]:
             return self._record("meme", symbol, size_usd, 0, 0, 999, 999, 0, 0, 9999, False, rt["reason"])
+        tokens_out = int(rt.get("tokens_out") or 0)
+        implied_buy_px = (
+            jupiter_implied_buy_price(size_usd, tokens_out, decimals)
+            if decimals is not None and tokens_out > 0
+            else rt.get("implied_buy_price")
+        )
         net_bp = (network_priority_usd / size_usd) * 10000.0 if size_usd > 0 else 0.0
         total_cycle_bp = rt["round_trip_loss_bp"] + net_bp
         cap_bp = float(self.cfg["meme_full_cycle_bp"])
@@ -128,29 +136,60 @@ class CostGateAgent:
         cost_share = (total_cycle_bp / reward_bp) if reward_bp > 0 else 1.0
 
         passed, reason = True, "PASS"
-        if rt["sell_impact_pct"] > max_exit:
+        if expected_price_usd is not None:
+            exp_px = float(expected_price_usd or 0.0)
+            if not isinstance(decimals, int) or isinstance(decimals, bool) or not (0 <= decimals <= 12):
+                passed, reason = False, "price_decimal_mismatch:unknown_decimals"
+            elif exp_px <= 0.0 or implied_buy_px is None or float(implied_buy_px) <= 0.0:
+                passed, reason = False, "price_decimal_mismatch:no_implied_buy_price"
+            else:
+                ratio = exp_px / float(implied_buy_px)
+                if ratio < 0.5 or ratio > 2.0:
+                    passed, reason = (
+                        False,
+                        f"price_decimal_mismatch:dex={exp_px:.8g},jup={float(implied_buy_px):.8g},ratio={ratio:.4g}x",
+                    )
+        if passed and rt["sell_impact_pct"] > max_exit:
             passed, reason = False, f"exit_impact:{rt['sell_impact_pct']:.2f}%>{max_exit:.1f}%"
-        elif total_cycle_bp > cap_bp:
+        elif passed and total_cycle_bp > cap_bp:
             passed, reason = False, f"cycle_cost:{total_cycle_bp:.1f}bp>{cap_bp:.1f}bp"
-        elif cost_share > max_share:
+        elif passed and cost_share > max_share:
             passed, reason = False, f"cost_share:{cost_share*100:.1f}%>{max_share*100:.0f}%"
 
         res = self._record("meme", symbol, size_usd, 0, 0, 0, rt["round_trip_loss_bp"], net_bp, 0, total_cycle_bp, passed, reason)
         res["sell_impact_pct"] = rt["sell_impact_pct"]
+        res["tokens_out"] = tokens_out
+        res["implied_buy_price"] = implied_buy_px
         return res
 
     def find_largest_passing_meme_size(
-        self, symbol: str, mint: str, desired_usd: float, reward_bp: float = 1200.0
+        self,
+        symbol: str,
+        mint: str,
+        desired_usd: float,
+        reward_bp: float = 1200.0,
+        expected_price_usd: Optional[float] = None,
+        decimals: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Auto resize-down for Solana memes using live Jupiter buy + reverse-sell quotes."""
-        first = self.evaluate_meme_live(symbol, mint, desired_usd, reward_bp=reward_bp)
-        if first["passed"] or "NO_SELL_QUOTE" in str(first.get("reason", "")) or "NO_BUY_QUOTE" in str(first.get("reason", "")):
+        first = self.evaluate_meme_live(
+            symbol, mint, desired_usd, reward_bp=reward_bp, expected_price_usd=expected_price_usd, decimals=decimals
+        )
+        first_reason = str(first.get("reason", ""))
+        if (
+            first["passed"]
+            or "NO_SELL_QUOTE" in first_reason
+            or "NO_BUY_QUOTE" in first_reason
+            or "price_decimal_mismatch" in first_reason
+        ):
             return {**first, "resized": False}
         for frac in (0.75, 0.50, 0.25, 0.15, 0.10, 0.05):
             cand_usd = round(desired_usd * frac, 2)
             if cand_usd < 25.0:
                 break
-            alt = self.evaluate_meme_live(symbol, mint, cand_usd, reward_bp=reward_bp)
+            alt = self.evaluate_meme_live(
+                symbol, mint, cand_usd, reward_bp=reward_bp, expected_price_usd=expected_price_usd, decimals=decimals
+            )
             if alt["passed"]:
                 return {**alt, "resized": True, "original_rejected_usd": desired_usd, "original_reason": first["reason"]}
         return {**first, "resized": False}

@@ -529,8 +529,16 @@ class TradingDeskDaemon:
             snap["copy_tag"] = cand.get("copy_tag")
             snap["copy_signal_wallets"] = int(cand.get("copy_signal_wallets") or 0)
             snap["copy_signal_labels"] = list(cand.get("copy_signal_labels") or [])
-        if ver_ev.get("decimals") is not None:
-            snap["decimals"] = int(ver_ev["decimals"])
+        raw_decimals = ver_ev.get("decimals")
+        if not isinstance(raw_decimals, int) or isinstance(raw_decimals, bool) or not (0 <= raw_decimals <= 12):
+            log.warning("Meme entry blocked %s (%s): price_decimal_mismatch:unknown_decimals=%r", sym, mint[:8], raw_decimals)
+            self.db.log_event("cost_gate", "PRICE_DECIMAL_MISMATCH", f"{sym} blocked: unknown on-chain decimals={raw_decimals!r}", level="WARN", symbol=sym)
+            self._record_copy_outcome(cand, "BLOCKED", "price_decimal_mismatch:unknown_decimals")
+            return False
+        mint_decimals = int(raw_decimals)
+        snap["decimals"] = mint_decimals
+        if pair_addr:
+            snap["pool"] = pair_addr
         macro_info = self._refresh_macro_regime()
         macro_mult = macro_regime_size_mult(self.settings, "meme", "LONG", macro_info)
         meme_cap = float(self.settings["size_caps"]["meme"])
@@ -543,10 +551,25 @@ class TradingDeskDaemon:
         sig_low = float(cand.get("signal_low") or 0.0)
         r_bp = (abs(close_px - sig_low) / close_px * 10000.0) if (close_px > 0 and sig_low > 0) else 400.0
         meme_reward_bp = max(1200.0, 2.0 * r_bp)
-        cg = self.cost_gate.find_largest_passing_meme_size(sym, mint, desired_usd, reward_bp=meme_reward_bp)
+        cg = self.cost_gate.find_largest_passing_meme_size(
+            sym, mint, desired_usd, reward_bp=meme_reward_bp, expected_price_usd=close_px, decimals=mint_decimals
+        )
         if not cg["passed"]:
+            if "price_decimal_mismatch" in str(cg.get("reason") or ""):
+                log.warning("Meme entry blocked %s (%s): %s", sym, mint[:8], cg.get("reason"))
+                self.db.log_event("cost_gate", "PRICE_DECIMAL_MISMATCH", f"{sym} blocked: {cg.get('reason')}", level="WARN", symbol=sym)
             self._record_copy_outcome(cand, "BLOCKED", f"cost_gate:{cg.get('reason') or 'failed'}")
             return False
+        jup_buy_px = cg.get("implied_buy_price")
+        if not jup_buy_px or float(jup_buy_px) <= 0.0 or close_px <= 0.0 or not (0.5 <= (close_px / float(jup_buy_px)) <= 2.0):
+            ratio_str = f"{(close_px / float(jup_buy_px)):.4g}x" if (jup_buy_px and float(jup_buy_px) > 0.0) else "n/a"
+            reason = f"price_decimal_mismatch:dex={close_px:.8g},jup={jup_buy_px},ratio={ratio_str}"
+            log.warning("Meme entry blocked %s (%s): %s", sym, mint[:8], reason)
+            self.db.log_event("cost_gate", "PRICE_DECIMAL_MISMATCH", f"{sym} blocked: {reason}", level="WARN", symbol=sym)
+            self._record_copy_outcome(cand, "BLOCKED", reason)
+            return False
+        snap["entry_dex_price"] = close_px
+        snap["entry_jup_price"] = float(jup_buy_px)
         tkt = self.planner.build_ticket(
             sym, "meme", cand["close_price"], cand["close_price"] * 1.003, cand["signal_low"],
             cand["bar_ts"], cg["total_cycle_bp"], self.rule_hash, breakout_level=cand["breakout_high"]
@@ -695,7 +718,9 @@ class TradingDeskDaemon:
                 continue
             try:
                 dex = dexscreener_token(mint)
-                pair = (dex.get("pairs") or [None])[0]
+                pairs = dex.get("pairs") or []
+                pinned_pool = snap.get("pool")
+                pair = next((pr for pr in pairs if pinned_pool and pr.get("pairAddress") == pinned_pool), None) or (pairs[0] if pairs else None)
                 px = float(pair.get("priceUsd") or 0.0) if pair else 0.0
                 liq = float((pair.get("liquidity") or {}).get("usd") or 0.0) if pair else 0.0
                 dev_bal = solana_wallet_balance(snap["creator"], mint) if snap.get("creator") else None
