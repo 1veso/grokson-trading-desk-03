@@ -262,9 +262,12 @@ class TradingDeskDaemon:
                     eq_now = self.gov.get_equity()
                     mode_lbl = self.settings.get("mode", "PAPER")
                     if ce.get("partial"):
+                        _pe = self.settings.get("perp_exit") or {}
+                        _pf = float(_pe.get("partial_fraction", 0.30)); _pr = float(_pe.get("partial_r", 2.0))
+                        _tr = f"{float(_pe.get('early_trail_r', 0.55)):g}R->{float(_pe.get('runner_trail_r', 0.45)):g}R->{float(_pe.get('tight_trail_distance_r', 0.35)):g}R"
                         self.tg.send_message(
-                            f"[{mode_lbl}] PARTIAL 50% @ 2R {ce.get('side', 'LONG')} {ce['symbol']} | Exit ${ce['exit_price']:.6g} | "
-                            f"Realized ${ce['net_pnl_usd']:+.2f} | Remaining 50% trailing 1R, stop ${ce['new_stop']:.6g} | Equity ${eq_now:,.2f}"
+                            f"[{mode_lbl}] PARTIAL {_pf*100:.0f}% @ {_pr:g}R {ce.get('side', 'LONG')} {ce['symbol']} | Exit ${ce['exit_price']:.6g} | "
+                            f"Realized ${ce['net_pnl_usd']:+.2f} | Remaining {(1-_pf)*100:.0f}% runner trailing {_tr}, stop ${ce['new_stop']:.6g} | Equity ${eq_now:,.2f}"
                         )
                         continue
                     self.tg.send_message(
@@ -431,7 +434,7 @@ class TradingDeskDaemon:
                         _lev = compute_position_leverage("perp", float(tkt.notional_usd), self.gov.get_equity(), float(self.settings.get("perp_leverage", 20)))
                         self.tg.send_message(
                             f"[{mode_lbl}] OPEN {side} {sym} (perp) @ ${tkt.entry_price:.6g} | "
-                            f"Stop ${tkt.stop_price:.6g} ({stop_dist*100:.2f}% ATR) | BE @ +1R | 2R ${tkt.target_price:.6g} (50% partial, runner trails 1R) | "
+                            f"Stop ${tkt.stop_price:.6g} ({stop_dist*100:.2f}% ATR) | BE+0.1R @ +1R | 2R ${tkt.target_price:.6g} ({float((self.settings.get('perp_exit') or {}).get('partial_fraction', 0.30))*100:.0f}% partial, {(1-float((self.settings.get('perp_exit') or {}).get('partial_fraction', 0.30)))*100:.0f}% runner trails 0.55R->0.45R->0.35R) | "
                             f"Notional ${tkt.notional_usd:,.2f} | Risk ${tkt.risk_usd:.2f} | "
                             f"Lev: {_lev['applied_leverage']:.2f}x acct ({int(_lev['margin_leverage'])}x margin, ${_lev['margin_usd']:,.0f} used)"
                         )

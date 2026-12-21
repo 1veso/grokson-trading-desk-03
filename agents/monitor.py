@@ -69,7 +69,7 @@ class MonitorAgent:
                 exit_reason, exit_px, partial_evt = self._perp_step(pos, float(bar["h"]), float(bar["l"]))
                 if partial_evt:
                     closed_events.append(partial_evt)
-                if not exit_reason and bars_held >= int(pos["max_bars"]) and not int(pos.get("trailing_active") or 0):
+                if not exit_reason and bars_held >= int(pos["max_bars"]) and not (int(pos.get("trailing_active") or 0) == 1 and self._perp_cfg()["disable_time_exit_when_trailing"]):
                     exit_reason, exit_px = "TIME_12", float(bar["c"])
 
             if exit_reason and exit_px is not None:
@@ -150,10 +150,15 @@ class MonitorAgent:
                 "tight_trail_r": float(c.get("tight_trail_r", 4.0)), "tight_trail_pct": float(c.get("tight_trail_pct", 10.0)),
                 "disable_time_exit_when_trailing": str(c.get("disable_time_exit_when_trailing", True)).lower() in ("true", "1", "yes")}
 
-    def _perp_cfg(self) -> Dict[str, float]:
+    def _perp_cfg(self) -> Dict[str, Any]:
         c = dict(self.settings.get("perp_exit") or {})
-        return {"partial_r": float(c.get("partial_r", 2.0)), "partial_fraction": float(c.get("partial_fraction", 0.5)),
-                "runner_trail_r": float(c.get("runner_trail_r", 1.0)), "breakeven_r": float(c.get("breakeven_r", 1.0))}
+        f = lambda k, d: float(c.get(k, d))
+        return {"breakeven_r": f("breakeven_r", 1.0), "breakeven_offset_r": f("breakeven_offset_r", 0.1),
+                "trail_activation_r": f("trail_activation_r", 1.4), "early_trail_r": f("early_trail_r", 0.55),
+                "partial_r": f("partial_r", 2.0), "partial_fraction": f("partial_fraction", 0.30),
+                "runner_trail_r": f("runner_trail_r", 0.45), "tight_trail_r": f("tight_trail_r", 3.0),
+                "tight_trail_distance_r": f("tight_trail_distance_r", 0.35),
+                "disable_time_exit_when_trailing": str(c.get("disable_time_exit_when_trailing", True)).lower() in ("true", "1", "yes")}
 
     def _init_trail_state(self, conn, pos: Dict[str, Any]) -> None:
         changed = False
@@ -206,11 +211,12 @@ class MonitorAgent:
         return None, None
 
     def _perp_step(self, pos: Dict[str, Any], hi: float, lo: float):
-        """Perp: hard stop; 50% partial at +2R -> BE stop; runner trails 1R behind peak. LONG & SHORT."""
+        """Perp stepped runner: +1R stop->BE+offset; +1.4R trail 0.55R; +2R partial & trail 0.45R; +3R trail 0.35R. LONG & SHORT."""
         if pos.get("initial_stop_price") is None:
             pos["initial_stop_price"] = float(pos["stop_price"])
         cfg = self._perp_cfg()
         short = str(pos.get("side") or "LONG").upper() == "SHORT"
+        sgn = -1.0 if short else 1.0
         entry = float(pos["entry_price"]); R = self._r_unit(pos); stop = float(pos["stop_price"])
         adverse, favorable = (hi, lo) if short else (lo, hi)
         hit = (adverse >= stop) if short else (adverse <= stop)
@@ -220,31 +226,38 @@ class MonitorAgent:
             if abs(stop - entry) <= 1e-12 * max(1.0, abs(entry)) or ((stop <= entry) if short else (stop >= entry)):
                 return "BREAKEVEN_STOP", stop, None
             return "STOP", stop, None
+        better = min if short else max
+        before = (stop, pos.get("peak_price"), int(pos.get("trailing_active") or 0), int(pos.get("partial_taken") or 0))
+        peak = better(float(pos.get("peak_price") or entry), favorable)
+        pos["peak_price"] = peak
+        peak_r = (sgn * (peak - entry) / R if R > 0 else 0.0) + 1e-9  # float tolerance at exact tier prices
         partial_evt = None
-        if not int(pos.get("partial_taken") or 0):
-            target = float(pos["target_price"])
-            reached = (favorable <= target) if short else (favorable >= target)
-            if not reached:
-                # +1.0R: ratchet hard stop to breakeven (persisted) before the 2R partial
-                be_r = cfg["breakeven_r"]
-                be_hit = (favorable <= entry - be_r * R) if short else (favorable >= entry + be_r * R)
-                if be_r > 0 and be_hit and ((stop > entry) if short else (stop < entry)):
-                    pos["stop_price"] = entry
-                    pos["peak_price"] = (min if short else max)(float(pos.get("peak_price") or entry), favorable)
-                    self._persist_trail(pos)
-                    self.db.log_event("monitor", "BREAKEVEN_RATCHET", f"{pos['symbol']} {'SHORT' if short else 'LONG'} +{be_r}R -> stop to BE {entry:.6g}", symbol=pos["symbol"])
-                return None, None, None
+        new_stop = stop
+        be_px = entry + sgn * cfg["breakeven_offset_r"] * R
+        if cfg["breakeven_r"] > 0 and peak_r >= cfg["breakeven_r"]:
+            was_loss_side = (stop > entry) if short else (stop < entry)
+            new_stop = better(new_stop, be_px)
+            if was_loss_side and new_stop != stop:
+                self.db.log_event("monitor", "BREAKEVEN_RATCHET", f"{pos['symbol']} {'SHORT' if short else 'LONG'} +{cfg['breakeven_r']}R -> stop to BE+{cfg['breakeven_offset_r']}R {be_px:.6g}", symbol=pos["symbol"])
+        if cfg["partial_fraction"] > 0 and peak_r >= cfg["partial_r"] and not int(pos.get("partial_taken") or 0):
+            target = entry + sgn * cfg["partial_r"] * R
             partial_evt = self._take_partial(pos, target, cfg["partial_fraction"])
-            pos["peak_price"] = target
-        if short:
-            pos["peak_price"] = min(float(pos.get("peak_price") or entry), favorable)
-            new_stop = min(float(pos["stop_price"]), entry, pos["peak_price"] + cfg["runner_trail_r"] * R)
-        else:
-            pos["peak_price"] = max(float(pos.get("peak_price") or entry), favorable)
-            new_stop = max(float(pos["stop_price"]), entry, pos["peak_price"] - cfg["runner_trail_r"] * R)
+            pos["peak_price"] = better(float(pos.get("peak_price") or peak), peak)
+            peak = pos["peak_price"]
+        if peak_r >= cfg["trail_activation_r"]:
+            pos["trailing_active"] = 1
+            if peak_r >= cfg["tight_trail_r"]:
+                tr = cfg["tight_trail_distance_r"]
+            elif peak_r >= cfg["partial_r"]:
+                tr = cfg["runner_trail_r"]
+            else:
+                tr = cfg["early_trail_r"]
+            new_stop = better(new_stop, be_px, peak - sgn * tr * R)
+        new_stop = better(new_stop, float(pos["stop_price"]))
         pos["stop_price"] = new_stop
-        pos["trailing_active"] = 1
-        self._persist_trail(pos)
+        after = (new_stop, pos.get("peak_price"), int(pos.get("trailing_active") or 0), int(pos.get("partial_taken") or 0))
+        if after != before:
+            self._persist_trail(pos)
         return None, None, partial_evt
 
     def _resolve_meme_paper_exit_price(
