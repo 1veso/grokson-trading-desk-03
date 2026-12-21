@@ -91,7 +91,10 @@ class TestDefaults(Base):
         self.assertEqual(BASE["mode"], "PAPER")
         for k in OPTIONAL_ENTRY_FILTERS:
             self.assertIn(k, BASE["optional_entry_filters"], k)
-            self.assertFalse(opt_filter(BASE, k), k)
+            if k == "perp_htf_trend_filter":
+                self.assertTrue(opt_filter(BASE, k), k)
+            else:
+                self.assertFalse(opt_filter(BASE, k), k)
         self.assertTrue(opt_filter(BASE, "use_rugcheck_no_danger"))
         self.assertTrue(opt_filter(BASE, "use_token2022_extension_filter"))
         # thresholds preserved for later re-enable

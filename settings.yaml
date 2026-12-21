@@ -80,7 +80,7 @@ cost_gate:
 # ---------------------------------------------------------------------------
 optional_entry_filters:
   # --- Perps ---
-  perp_htf_trend_filter: false          # true: block perp breakouts against the 1h EMA20/EMA50 trend (fails closed if HTF fetch fails)
+  perp_htf_trend_filter: true          # true: block perp breakouts against the 1h EMA20/EMA50 trend (fails closed if HTF fetch fails)
   reject_late_breakouts: false          # true: block breakouts scanned >60s after bar close or whose prior bar already broke
   use_perp_min_breakout_bp: false       # true: require close beyond channel by scout.perp_min_breakout_bp (10.0 bp)
   use_perp_min_body_ratio: false        # true: require candle body/range >= scout.perp_min_body_ratio (0.45)
