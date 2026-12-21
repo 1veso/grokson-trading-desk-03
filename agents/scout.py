@@ -232,8 +232,9 @@ class ScoutAgent:
                     first_fail = f"no_breakout:m1={float(chg_1m):.2f}%<{min_m1:.1f}%,m5={chg_5m:.2f}%<{min_m5:.1f}%"
                 else:
                     first_fail = f"no_5m_breakout:m5={chg_5m:.2f}%<{min_m5:.1f}%"
-            elif rel_vol < float(self.cfg["rel_vol_min"]):
-                first_fail = f"low_rel_vol:{rel_vol:.2f}x<{self.cfg['rel_vol_min']}x"
+            elif rel_vol < (float(self.cfg.get("copy_signal_min_rel_vol", 0.8)) if is_single_copy else float(self.cfg["rel_vol_min"])):
+                req_rv = float(self.cfg.get("copy_signal_min_rel_vol", 0.8)) if is_single_copy else float(self.cfg["rel_vol_min"])
+                first_fail = f"low_rel_vol:{rel_vol:.2f}x<{req_rv}x"
             elif txns_m5 and (buys_5m < 5 or (buys_5m / max(buys_5m + sells_5m, 1)) < float(self.cfg.get('meme_min_buy_ratio', 0.58))):
                 first_fail = f"weak_buyer_flow:buys={buys_5m},sells={sells_5m}"
 

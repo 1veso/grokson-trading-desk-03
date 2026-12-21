@@ -55,7 +55,8 @@ scout:
   meme_breakout_5m_min_pct: 1.5
   meme_1m_breakout_pct: 1.5
   meme_max_5m_chase_pct: 25.0
-  meme_vol_1h_min: 10000
+  meme_vol_1h_min: 3000
+  copy_signal_min_rel_vol: 0.8
   perp_htf_trend_filter: true
   perp_universe_size: 18
   perp_min_24h_vol_usd: 20000000
