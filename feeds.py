@@ -381,13 +381,54 @@ def rugcheck_report(mint: str, timeout: float = 12.0) -> Dict[str, Any]:
         key=lambda m: float((m.get("lp") or {}).get("baseUSD") or 0) + float((m.get("lp") or {}).get("quoteUSD") or 0),
     )
     lp = (markets[0].get("lp") or {}) if markets else {}
-    market_lp_locked = lp.get("lpLockedPct")
-    top_lp_locked = d.get("lpLockedPct")
-    effective_lp_locked = (
-        summary_lp_locked
-        if summary_lp_locked is not None
-        else (top_lp_locked if top_lp_locked is not None else market_lp_locked)
-    )
+    def _f(x: Any) -> Optional[float]:
+        try:
+            v = float(x)
+            return v if v == v else None
+        except (TypeError, ValueError):
+            return None
+
+    def _mkt_usd(m: Dict[str, Any]) -> float:
+        ml = m.get("lp") or {}
+        return float(_f(ml.get("baseUSD")) or 0.0) + float(_f(ml.get("quoteUSD")) or 0.0)
+
+    total_liq_usd = sum(_mkt_usd(m) for m in markets)
+    if not markets:
+        main_market_share_pct: Optional[float] = None
+    elif len(markets) == 1:
+        main_market_share_pct = 100.0
+    elif total_liq_usd > 0:
+        main_market_share_pct = round(_mkt_usd(markets[0]) / total_liq_usd * 100.0, 2)
+    else:
+        main_market_share_pct = 0.0
+    lp_mint = (lp.get("lpMint") or lp.get("lp_mint")) if lp else None
+    market_type = markets[0].get("marketType") if markets else None
+    market_lp_locked = _f(lp.get("lpLockedPct"))
+    # RugCheck markets[].lp format: lpLocked / lpUnlocked (raw LP units), lpCurrentSupply, lpMaxSupply, lpLockedUSD.
+    # Burned LP (current supply 0 of a non-zero max) is fully locked; derive pct from raw lpLocked/lpUnlocked if pct missing.
+    if lp:
+        cur, mx = _f(lp.get("lpCurrentSupply")), _f(lp.get("lpMaxSupply"))
+        lkd, unl = _f(lp.get("lpLocked")), _f(lp.get("lpUnlocked"))
+        derived = None
+        if cur is not None and cur == 0 and mx is not None and mx > 0:
+            derived = 100.0
+        elif lkd is not None and unl is not None and lkd >= 0 and unl >= 0 and (lkd + unl) > 0:
+            derived = round(lkd / (lkd + unl) * 100.0, 2)
+        if derived is not None and (market_lp_locked is None or derived > market_lp_locked):
+            market_lp_locked = derived
+    top_lp_locked = _f(d.get("lpLockedPct"))
+    dominant = main_market_share_pct is not None and main_market_share_pct >= 50.0
+    if dominant and market_lp_locked is not None:
+        cands = {k: v for k, v in (("summary", summary_lp_locked), ("top", top_lp_locked), ("main_market", market_lp_locked)) if v is not None}
+        lp_locked_source = max(cands, key=lambda k: cands[k])
+        effective_lp_locked = cands[lp_locked_source]
+    else:
+        if summary_lp_locked is not None:
+            effective_lp_locked, lp_locked_source = summary_lp_locked, "summary"
+        elif top_lp_locked is not None:
+            effective_lp_locked, lp_locked_source = top_lp_locked, "top"
+        else:
+            effective_lp_locked, lp_locked_source = market_lp_locked, ("main_market" if market_lp_locked is not None else None)
 
     supply = float(t.get("supply") or 0)
     risks = d.get("risks") or []
@@ -409,6 +450,10 @@ def rugcheck_report(mint: str, timeout: float = 12.0) -> Dict[str, Any]:
         "lp_locked_pct": effective_lp_locked,
         "summary_lp_locked_pct": summary_lp_locked,
         "market_lp_locked_pct": market_lp_locked,
+        "lp_mint": lp_mint,
+        "market_type": market_type,
+        "main_market_share_pct": main_market_share_pct,
+        "lp_locked_source": lp_locked_source,
         "top1_pct": round(float(holders[0].get("pct") or 0), 2) if holders else None,
         "top10_pct": round(sum(float(h.get("pct") or 0) for h in holders[:10]), 2) if holders else None,
         "top10_accounts": [h.get("address") for h in holders[:10] if h.get("address")],
@@ -438,6 +483,37 @@ def _solana_rpc(method: str, params: list, rpc_url: str = SOLANA_RPC_URL, timeou
         _RPC_STATS["consecutive_errors"] += 1
         raise
 
+
+
+LP_BURN_ADDRS = {"11111111111111111111111111111111", "1nc1nerator11111111111111111111111111111111"}
+
+
+def check_lp_mint_burned_pct(lp_mint: str, rpc_url: str = SOLANA_RPC_URL, timeout: float = 8.0) -> Optional[float]:
+    """On-chain LP burn check. 100.0 if LP supply is 0; else % of supply held by canonical burn addresses. None on any error (fail-closed)."""
+    try:
+        if not lp_mint:
+            return None
+        sup = (_solana_rpc("getTokenSupply", [lp_mint], rpc_url=rpc_url, timeout=timeout) or {}).get("value") or {}
+        if sup.get("amount") is None:
+            return None
+        total = int(sup["amount"])
+        if total == 0:
+            return 100.0
+        largest = ((_solana_rpc("getTokenLargestAccounts", [lp_mint], rpc_url=rpc_url, timeout=timeout) or {}).get("value") or [])[:5]
+        if not largest:
+            return None
+        addrs = [a["address"] for a in largest]
+        accs = ((_solana_rpc("getMultipleAccounts", [addrs, {"encoding": "jsonParsed"}], rpc_url=rpc_url, timeout=timeout) or {}).get("value") or [])
+        burned = 0
+        for a, acc in zip(largest, accs):
+            if not acc:
+                continue
+            info = ((acc.get("data") or {}).get("parsed") or {}).get("info") or {}
+            if info.get("owner") in LP_BURN_ADDRS or a.get("address") in LP_BURN_ADDRS:
+                burned += int(a.get("amount") or 0)
+        return round(burned / total * 100.0, 2)
+    except Exception:
+        return None
 
 def _ui_amount(acc: Optional[Dict[str, Any]]) -> float:
     if not acc:

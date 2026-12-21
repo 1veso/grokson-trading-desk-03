@@ -6,6 +6,7 @@ import time
 from typing import Any, Dict, List, Optional, Set
 
 from db import DeskDB, load_settings, opt_filter
+import feeds
 from feeds import dexscreener_token, rugcheck_report, solana_get_mint_info
 
 ALLOWED_TOKEN_PROGRAMS = {
@@ -80,6 +81,7 @@ class VerifierAgent:
         rugcheck_data: Optional[Dict[str, Any]] = None,
         require_rugcheck: bool = False,
         prior_liquidity_usd: Optional[float] = None,
+        lp_rpc_burned_pct: Any = None,
     ) -> Dict[str, Any]:
         clean_expected = sanitize_untrusted_text(expected_symbol).upper()
         checks: List[Dict[str, Any]] = []
@@ -188,10 +190,30 @@ class VerifierAgent:
                 _labels = " ".join(str(x).upper() for x in ((top_pair or {}).get("labels") or []))
                 _concentrated = str((top_pair or {}).get("dexId") or "").lower() in ("orca", "meteora") or any(k in _labels for k in ("CLMM", "DLMM", "WHIRLPOOL", "DYN"))
                 if not _concentrated:
-                    if lp_pct is None:
-                        checks.append({"check": "rugcheck_lp_locked", "ok": False, "value": None, "min": min_lp})
-                    else:
-                        checks.append({"check": "rugcheck_lp_locked", "ok": float(lp_pct) >= min_lp, "value": lp_pct, "min": min_lp})
+                    effective_lp = lp_pct
+                    _share = rc.get("main_market_share_pct")
+                    _mkt = rc.get("market_lp_locked_pct")
+                    if _mkt is not None and (_share is None or float(_share) >= 50.0):
+                        if effective_lp is None or float(_mkt) > float(effective_lp):
+                            effective_lp = _mkt
+                    lp_check: Dict[str, Any] = {"check": "rugcheck_lp_locked", "min": min_lp, "lp_source": rc.get("lp_locked_source") or "rugcheck"}
+                    if (effective_lp is None or float(effective_lp) < min_lp) and rc.get("lp_mint"):
+                        try:
+                            if callable(lp_rpc_burned_pct):
+                                onchain = lp_rpc_burned_pct(rc["lp_mint"])
+                            elif lp_rpc_burned_pct is not None:
+                                onchain = lp_rpc_burned_pct
+                            else:
+                                onchain = feeds.check_lp_mint_burned_pct(rc["lp_mint"])
+                        except Exception:
+                            onchain = None
+                        lp_check["rpc_burned_pct"] = onchain
+                        if isinstance(onchain, (int, float)) and float(onchain) >= min_lp:
+                            effective_lp = float(onchain)
+                            lp_check["lp_source"] = "solana_rpc_lp_burn"
+                    lp_check["value"] = effective_lp
+                    lp_check["ok"] = effective_lp is not None and float(effective_lp) >= min_lp
+                    checks.append(lp_check)
 
         # Optional (post-10-spec) entry checks are bypassed unless their toggle is ON; core safety checks always count.
         optional_map = {
