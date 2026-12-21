@@ -18,6 +18,8 @@ DB_PATH = DATA_DIR / "desk.db"
 from governor import RiskGovernor
 from agents.monitor import MonitorAgent
 from agents.reporter import ReporterAgent
+from controls import build_go_live_guard, handle_control_go_live, handle_control_pause
+from payouts import execute_payout, get_payout_status
 
 STATIC_INDEX = DESK_ROOT / "static" / "index.html"
 SNAPSHOT_FILE = DATA_DIR / "live_snapshot.json"
@@ -111,6 +113,25 @@ def _copy_signals_state(limit: int = 12) -> Dict[str, Any]:
             "total_detections": 0,
             "kolscan_last_refresh_ts": 0.0,
             "recent": [],
+            "error": str(exc)[:120],
+        }
+
+
+def _payout_status(settings: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        with _ro_connect() as conn:
+            return get_payout_status(conn, settings, fetch_live_balance=False)
+    except Exception as exc:
+        return {
+            "mode": str(settings.get("mode", "PAPER")).upper(),
+            "solana_destination_configured": False,
+            "solana_destination_masked": "NOT SET",
+            "sol_reserve_sol": 1.0,
+            "paper_equity": float(settings.get("paper_equity", 10000.0)),
+            "paper_base_usd": float(settings.get("paper_equity", 10000.0)),
+            "paper_swept_usd": 0.0,
+            "paper_available_usd": 0.0,
+            "recent_payouts": [],
             "error": str(exc)[:120],
         }
 
@@ -460,9 +481,14 @@ def build_live_state() -> Dict[str, Any]:
         {"id": "solana_rpc", "label": "SOLANA RPC", "active": meta.get("lane_paused_meme_rpc", "0") == "1"},
     ]
 
+    go_live_guard = build_go_live_guard(meta, settings, len(positions), circuit_breakers, kill_file=KILL_FILE)
+    payout_state = _payout_status(settings)
+
     return {
         "ts": now,
         "mode": mode,
+        "go_live_guard": go_live_guard,
+        "payout": payout_state,
         "meme_ab_test": _meme_ab_summary(),
         "smart_wallets_stats": _smart_wallets_stats(),
         "copy_signals": _copy_signals_state(limit=12),
@@ -564,16 +590,26 @@ class DeskHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _read_json_body(self) -> Dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0") or 0)
-        if length <= 0:
+    def _read_json_body(self, max_bytes: int = 16384) -> Dict[str, Any]:
+        raw_len = self.headers.get("Content-Length", "0") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError:
+            raise ValueError("Invalid Content-Length header")
+        if length < 0:
+            raise ValueError("Negative Content-Length")
+        if length > max_bytes:
+            raise ValueError(f"Request body too large (max {max_bytes} bytes)")
+        if length == 0:
             return {}
-        raw = self.rfile.read(min(length, 65536))
+        raw = self.rfile.read(length)
         try:
             data = json.loads(raw.decode("utf-8"))
-            return data if isinstance(data, dict) else {}
         except Exception:
-            return {}
+            raise ValueError("Malformed JSON body")
+        if not isinstance(data, dict):
+            raise ValueError("JSON body must be an object")
+        return data
 
     def do_HEAD(self) -> None:
         parsed = urlparse(self.path)
@@ -687,6 +723,53 @@ class DeskHandler(BaseHTTPRequestHandler):
             gov.clear_kill()
             self._send_json({"ok": True, "killed": False})
             return
+        if parsed.path == "/api/control/pause":
+            try:
+                body = self._read_json_body()
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+            action = str(body.get("action", "")).strip().lower()
+            res = handle_control_pause(db, gov, action)
+            self._send_json(res, 200 if res.get("ok") else 400)
+            return
+
+        if parsed.path == "/api/control/go_live":
+            try:
+                body = self._read_json_body()
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+            confirm = str(body.get("confirm", ""))
+            state = build_live_state()
+            guard = state.get("go_live_guard") or {}
+            res = handle_control_go_live(db, confirm, guard)
+            self._send_json(res, 200 if res.get("ok") else 400)
+            return
+
+        if parsed.path == "/api/payout":
+            try:
+                body = self._read_json_body()
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+            for forbidden in ("destination", "to", "address", "recipient"):
+                if forbidden in body and body.get(forbidden) not in (None, ""):
+                    self._send_json(
+                        {
+                            "ok": False,
+                            "error": "Payout destination cannot be set or overridden via API; configure PAYOUT_SOLANA_ADDRESS in .env",
+                        },
+                        400,
+                    )
+                    return
+            venue = str(body.get("venue", "")).strip().upper()
+            amount = body.get("amount")
+            confirm = str(body.get("confirm", ""))
+            res = execute_payout(db, settings, venue, amount, confirm)
+            self._send_json(res, 200 if res.get("ok") else 400)
+            return
+
         if parsed.path == "/api/flatten":
             mon = MonitorAgent(db, gov, settings)
             closed = mon.flatten_all()
@@ -696,6 +779,7 @@ class DeskHandler(BaseHTTPRequestHandler):
 
 
 def run_server() -> None:
+    DeskDB(DB_PATH).init_schema()
     _refresh_hl_mids_once()
     t = threading.Thread(target=_mids_poller_loop, name="hl-mids-poller", daemon=True)
     t.start()

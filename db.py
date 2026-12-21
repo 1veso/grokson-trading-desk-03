@@ -246,6 +246,20 @@ CREATE TABLE IF NOT EXISTS heartbeats (
     status TEXT NOT NULL,
     detail TEXT
 );
+
+CREATE TABLE IF NOT EXISTS payouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    mode TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    amount_usd REAL NOT NULL,
+    amount_native REAL,
+    asset TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    status TEXT NOT NULL,
+    tx_sig TEXT,
+    note TEXT
+);
 """
 
 
@@ -320,3 +334,116 @@ class DeskDB:
                 "ON CONFLICT(agent) DO UPDATE SET ts=excluded.ts, status=excluded.status, detail=excluded.detail",
                 (agent, time.time(), status, detail),
             )
+
+
+    def record_payout(
+        self,
+        *,
+        mode: str,
+        venue: str,
+        amount_usd: float,
+        amount_native: Optional[float],
+        asset: str,
+        destination: str,
+        status: str,
+        tx_sig: Optional[str] = None,
+        note: Optional[str] = None,
+        ts: Optional[float] = None,
+    ) -> int:
+        with self.connect() as conn:
+            return record_payout(
+                conn,
+                mode=mode,
+                venue=venue,
+                amount_usd=amount_usd,
+                amount_native=amount_native,
+                asset=asset,
+                destination=destination,
+                status=status,
+                tx_sig=tx_sig,
+                note=note,
+                ts=ts,
+            )
+
+    def get_recent_payouts(self, limit: int = 20) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            return get_recent_payouts(conn, limit=limit)
+
+    def get_total_swept_usd(self, mode: Optional[str] = None) -> float:
+        with self.connect() as conn:
+            return get_total_swept_usd(conn, mode=mode)
+
+
+def record_payout(
+    conn: sqlite3.Connection,
+    *,
+    mode: str,
+    venue: str,
+    amount_usd: float,
+    amount_native: Optional[float],
+    asset: str,
+    destination: str,
+    status: str,
+    tx_sig: Optional[str] = None,
+    note: Optional[str] = None,
+    ts: Optional[float] = None,
+) -> int:
+    cur = conn.execute(
+        """
+        INSERT INTO payouts(ts, mode, venue, amount_usd, amount_native, asset, destination, status, tx_sig, note)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            float(ts if ts is not None else time.time()),
+            str(mode).upper(),
+            str(venue).upper(),
+            float(amount_usd),
+            (float(amount_native) if amount_native is not None else None),
+            str(asset).upper(),
+            str(destination),
+            str(status).upper(),
+            tx_sig,
+            note,
+        ),
+    )
+    return int(cur.lastrowid or 0)
+
+
+def get_recent_payouts(conn: sqlite3.Connection, limit: int = 20) -> List[Dict[str, Any]]:
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, ts, mode, venue, amount_usd, amount_native, asset, destination, status, tx_sig, note
+            FROM payouts
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (max(1, int(limit)),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except sqlite3.OperationalError:
+        return []
+
+
+def get_total_swept_usd(conn: sqlite3.Connection, mode: Optional[str] = None) -> float:
+    try:
+        if mode:
+            row = conn.execute(
+                """
+                SELECT COALESCE(SUM(amount_usd), 0.0)
+                FROM payouts
+                WHERE UPPER(mode) = ? AND UPPER(status) IN ('SIMULATED', 'SUBMITTED', 'CONFIRMED')
+                """,
+                (str(mode).upper(),),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT COALESCE(SUM(amount_usd), 0.0)
+                FROM payouts
+                WHERE UPPER(status) IN ('SIMULATED', 'SUBMITTED', 'CONFIRMED')
+                """
+            ).fetchone()
+        return float(row[0] or 0.0) if row else 0.0
+    except sqlite3.OperationalError:
+        return 0.0

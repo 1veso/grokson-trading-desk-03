@@ -28,14 +28,17 @@
 
   html, body {
     width: 100%;
-    height: 100%;
-    overflow: hidden;
+    min-height: 100%;
+    height: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     background: var(--bg-void);
     color: var(--white-neon);
     font-family: var(--font-mono);
     -webkit-font-smoothing: antialiased;
     user-select: none;
   }
+  input, textarea { user-select: text; }
 
   /* Full-bleed background 3D synthwave grid + explosive action FX canvases */
   #bgCanvas, #fxCanvas {
@@ -70,11 +73,13 @@
   .hud-shell {
     position: relative;
     z-index: 10;
-    width: 100vw;
-    height: 100vh;
-    padding: 8px 10px 6px 10px;
+    width: 100%;
+    max-width: 100vw;
+    min-height: 100vh;
+    height: auto;
+    padding: 8px 10px 8px 10px;
     display: grid;
-    grid-template-rows: 66px 1fr 178px 28px;
+    grid-template-rows: 66px minmax(470px, 1fr) 186px auto 28px;
     gap: 8px;
   }
 
@@ -896,6 +901,233 @@
     100% { transform: translateX(-100%); }
   }
 
+  /* ==================== ROW 4: CONTROL DECK & PROFIT PAYOUT ==================== */
+  .ops-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    min-height: 0;
+  }
+  .ops-grid > * { min-width: 0; }
+  .ops-body {
+    padding: 8px 12px 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ops-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .ops-badges {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .ops-note {
+    font-size: 9.5px;
+    color: var(--text-muted);
+    letter-spacing: 0.4px;
+  }
+  .gates-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .gate-pill {
+    padding: 5px 6px;
+    border: 1px solid rgba(126, 184, 214, 0.28);
+    background: rgba(6, 12, 32, 0.72);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .gate-pill.pass {
+    border-color: rgba(0, 246, 255, 0.75);
+    background: rgba(0, 246, 255, 0.14);
+    box-shadow: inset 0 0 10px rgba(0, 246, 255, 0.16);
+  }
+  .gate-pill.locked {
+    border-color: rgba(255, 31, 143, 0.35);
+    background: rgba(255, 31, 143, 0.06);
+  }
+  .gate-lbl {
+    font-size: 8px;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gate-val {
+    font-family: var(--font-display);
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+    color: var(--pink-soft);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gate-pill.pass .gate-val {
+    color: var(--cyan);
+    text-shadow: 0 0 6px rgba(0, 246, 255, 0.5);
+  }
+  .ops-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .ops-btn {
+    font-family: var(--font-display);
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 1.1px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-cyan);
+    background: rgba(0, 246, 255, 0.10);
+    color: var(--white-neon);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+  }
+  .ops-btn:hover:not(:disabled) {
+    background: rgba(0, 246, 255, 0.24);
+    box-shadow: 0 0 12px rgba(0, 246, 255, 0.45);
+  }
+  .ops-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    filter: grayscale(0.4);
+  }
+  .ops-btn-danger {
+    border-color: var(--pink);
+    background: rgba(255, 31, 143, 0.20);
+    color: var(--white-neon);
+    box-shadow: 0 0 10px rgba(255, 31, 143, 0.25);
+  }
+  .ops-btn-danger:hover:not(:disabled) {
+    background: rgba(255, 31, 143, 0.36);
+    box-shadow: 0 0 14px rgba(255, 31, 143, 0.55);
+  }
+  .ops-btn-paper {
+    border-color: rgba(255, 200, 60, 0.65);
+    background: rgba(255, 200, 60, 0.12);
+    color: #ffe8a3;
+  }
+  .ops-btn-paper:hover:not(:disabled) {
+    background: rgba(255, 200, 60, 0.25);
+  }
+  .ops-btn-live {
+    border-color: #00ff9d;
+    background: rgba(0, 255, 157, 0.16);
+    color: #c8ffe9;
+  }
+  .ops-btn-live:hover:not(:disabled) {
+    background: rgba(0, 255, 157, 0.32);
+    box-shadow: 0 0 14px rgba(0, 255, 157, 0.5);
+  }
+  .ops-confirm-box {
+    display: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 8px;
+    border: 1px solid rgba(0, 255, 157, 0.45);
+    background: rgba(0, 255, 157, 0.06);
+  }
+  .ops-confirm-box.open { display: flex; }
+  .ops-input {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 5px 8px;
+    background: rgba(3, 8, 22, 0.92);
+    border: 1px solid rgba(0, 246, 255, 0.4);
+    color: var(--white-neon);
+    outline: none;
+    min-width: 0;
+  }
+  .ops-input:focus {
+    border-color: var(--cyan);
+    box-shadow: 0 0 8px rgba(0, 246, 255, 0.35);
+  }
+  .ops-input.amt { width: 110px; }
+  .ops-input.confirm { width: 120px; }
+  .payout-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .payout-kpi {
+    padding: 5px 7px;
+    border: 1px solid rgba(0, 246, 255, 0.22);
+    background: rgba(4, 10, 26, 0.72);
+    min-width: 0;
+  }
+  .payout-kpi-lbl {
+    font-size: 8px;
+    letter-spacing: 0.9px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .payout-kpi-val {
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--white-neon);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .payout-kpi-val.cyan { color: var(--cyan); }
+  .payout-kpi-val.pink { color: var(--pink-soft); }
+  .payout-form-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .hl-note-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 1px solid rgba(0, 246, 255, 0.22);
+    background: rgba(0, 246, 255, 0.05);
+    font-size: 9.5px;
+    color: #b7d7ea;
+  }
+  .hl-link {
+    color: var(--cyan);
+    text-decoration: none;
+    font-family: var(--font-display);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    white-space: nowrap;
+  }
+  .hl-link:hover { text-decoration: underline; }
+  .payout-table-wrap {
+    max-height: 112px;
+    overflow-y: auto;
+    overflow-x: auto;
+    max-width: 100%;
+    border-top: 1px solid rgba(0, 246, 255, 0.16);
+    padding-top: 4px;
+  }
+
   /* ==================== MOBILE / NARROW RESPONSIVE ==================== */
   @media (max-width: 900px) {
     html, body { height: auto; min-height: 100%; overflow-x: hidden; overflow-y: auto; max-width: 100%; touch-action: pan-y; overscroll-behavior-x: none; }
@@ -904,7 +1136,10 @@
     .top-bar { grid-template-columns: 1fr; padding: 8px 12px; gap: 8px; height: auto; }
     .brand-block, .hero-metrics, .controls-block { flex-wrap: wrap; min-width: 0; }
     .hero-metrics { gap: 8px; }
-    .main-grid, .bottom-grid { grid-template-columns: 1fr; }
+    .main-grid, .bottom-grid, .ops-grid { grid-template-columns: 1fr; }
+    .ops-grid > * { min-width: 0; max-width: 100%; }
+    .gates-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .payout-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .col-stack { min-height: 0; }
     .eq-panel { flex: none; height: 230px; }
     .pos-panel { flex: none; min-height: 200px; max-height: 420px; }
@@ -925,6 +1160,8 @@
     .meme-stats-row, .tripwire-grid { grid-template-columns: repeat(2, 1fr); }
     .brand-title { font-size: 18px; }
     .reasons-box { border-left: none; }
+    .payout-form-row { flex-direction: column; align-items: stretch; }
+    .ops-input.amt, .ops-input.confirm { width: 100%; }
   }
 </style>
 </head>
@@ -1119,6 +1356,75 @@
           </thead>
           <tbody id="copyTbody"></tbody>
         </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- ROW 4: CONTROL DECK (GO-LIVE GUARD) + PROFIT PAYOUT -->
+  <div class="ops-grid">
+    <section class="hud-panel pink-accent" id="controlDeckPanel">
+      <div class="panel-hdr">
+        <div class="panel-title"><span class="dot pink"></span>CONTROL DECK // GO-LIVE GUARD &amp; EMERGENCY STOP</div>
+        <div id="ctrlMeta" class="panel-meta">0 / 7 NIGHTS</div>
+      </div>
+      <div class="ops-body">
+        <div class="ops-status-row">
+          <div class="ops-badges">
+            <span id="ctrlModeBadge" class="badge badge-paper">MODE: PAPER</span>
+            <span id="ctrlPauseBadge" class="badge badge-ok">RUNNING</span>
+          </div>
+          <div class="ops-note">LIVE REQUIRES ALL 5 GATES + TYPED "LIVE"</div>
+        </div>
+        <div id="gatesGrid" class="gates-grid"></div>
+        <div class="ops-actions">
+          <button id="btnEmergPause" class="ops-btn ops-btn-danger" type="button">EMERGENCY PAUSE</button>
+          <button id="btnForcePaper" class="ops-btn ops-btn-paper" type="button">FORCE PAPER</button>
+          <button id="btnArmLive" class="ops-btn ops-btn-live" type="button" disabled>ARM LIVE MODE (LOCKED)</button>
+        </div>
+        <div id="liveConfirmBox" class="ops-confirm-box">
+          <input id="liveConfirmInput" class="ops-input confirm" type="text" placeholder='Type LIVE' autocomplete="off" />
+          <button id="btnConfirmLive" class="ops-btn ops-btn-live" type="button" disabled>CONFIRM LIVE</button>
+          <button id="btnCancelLive" class="ops-btn" type="button">CANCEL</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="hud-panel" id="payoutPanel">
+      <div class="panel-hdr">
+        <div class="panel-title"><span class="dot"></span>PROFIT PAYOUT // WALLET SWEEP</div>
+        <div id="payoutMeta" class="panel-meta">DEST: NOT SET | RESERVE 1.0 SOL</div>
+      </div>
+      <div class="ops-body">
+        <div id="payoutKpis" class="payout-kpis">
+          <div class="payout-kpi"><div class="payout-kpi-lbl" id="pkLbl1">PAPER EQUITY</div><div class="payout-kpi-val" id="pkVal1">$10,000.00</div></div>
+          <div class="payout-kpi"><div class="payout-kpi-lbl" id="pkLbl2">BASE FLOOR</div><div class="payout-kpi-val" id="pkVal2">$10,000.00</div></div>
+          <div class="payout-kpi"><div class="payout-kpi-lbl" id="pkLbl3">TOTAL SWEPT</div><div class="payout-kpi-val pink" id="pkVal3">$0.00</div></div>
+          <div class="payout-kpi"><div class="payout-kpi-lbl" id="pkLbl4">SWEEPABLE</div><div class="payout-kpi-val cyan" id="pkVal4">$0.00</div></div>
+        </div>
+        <div class="payout-form-row">
+          <input id="payoutAmtInput" class="ops-input amt" type="number" step="any" min="0" placeholder="Amount ($)" />
+          <button id="btnPayoutMax" class="ops-btn" type="button">MAX</button>
+          <input id="payoutConfirmInput" class="ops-input confirm" type="text" placeholder="Type PAYOUT" autocomplete="off" />
+          <button id="btnPayoutSubmit" class="ops-btn" type="button" disabled>SIMULATE PAYOUT (PAPER)</button>
+        </div>
+        <div class="hl-note-row">
+          <span id="hlTradeNote">HYPERLIQUID: HL API key is trade-only — withdraw on Hyperliquid with your main wallet.</span>
+          <a id="hlWithdrawLink" class="hl-link" href="https://app.hyperliquid.xyz" target="_blank" rel="noopener noreferrer">APP.HYPERLIQUID.XYZ ↗</a>
+        </div>
+        <div class="payout-table-wrap">
+          <table class="sig-table">
+            <thead>
+              <tr>
+                <th>TIME (CET)</th>
+                <th>VENUE</th>
+                <th>AMOUNT</th>
+                <th>DEST</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+            <tbody id="payoutTbody"></tbody>
+          </table>
+        </div>
       </div>
     </section>
   </div>
@@ -1889,6 +2195,91 @@
       }).join("");
     }
 
+    // Control Deck (Go-Live Guard & Emergency Stop)
+    const gl = st.go_live_guard || {};
+    const glMode = String(gl.current_mode || st.mode || "PAPER").toUpperCase();
+    const glPaused = Boolean(gl.paused);
+    const glGates = gl.gates || [];
+    const glAllPassed = Boolean(gl.all_gates_passed);
+    $("ctrlMeta").textContent = (gl.paper_nights_completed ?? 0) + " / " + (gl.paper_nights_required ?? 7) + " NIGHTS";
+    const ctrlModeBadge = $("ctrlModeBadge");
+    ctrlModeBadge.textContent = "MODE: " + glMode;
+    ctrlModeBadge.className = "badge " + (glMode === "LIVE" ? "badge-live" : "badge-paper");
+    const ctrlPauseBadge = $("ctrlPauseBadge");
+    ctrlPauseBadge.textContent = glPaused ? "PAUSED / HALTED" : "RUNNING";
+    ctrlPauseBadge.className = "badge " + (glPaused ? "badge-kill" : "badge-ok");
+
+    $("gatesGrid").innerHTML = glGates.map(g => {
+      const cls = g.passed ? "gate-pill pass" : "gate-pill locked";
+      return `<div class="${cls}" title="${escHtml(g.label)}: ${escHtml(g.detail)}"><div class="gate-lbl">${escHtml(g.label)}</div><div class="gate-val">${g.passed ? "✓ " : "✕ "}${escHtml(g.detail)}</div></div>`;
+    }).join("");
+
+    const btnEmergPause = $("btnEmergPause");
+    btnEmergPause.textContent = glPaused ? "RESUME DESK" : "EMERGENCY PAUSE";
+    btnEmergPause.dataset.nextAction = glPaused ? "resume" : "pause";
+
+    const btnArmLive = $("btnArmLive");
+    if (glMode === "LIVE") {
+      btnArmLive.disabled = true;
+      btnArmLive.textContent = "LIVE MODE ACTIVE";
+    } else if (glAllPassed) {
+      btnArmLive.disabled = false;
+      btnArmLive.textContent = "ARM LIVE MODE";
+    } else {
+      btnArmLive.disabled = true;
+      btnArmLive.textContent = "ARM LIVE MODE (LOCKED)";
+      $("liveConfirmBox").classList.remove("open");
+    }
+
+    // Profit Payout Panel
+    const po = st.payout || {};
+    const isLivePayout = String(po.mode || glMode).toUpperCase() === "LIVE";
+    const destTxt = po.solana_destination_configured ? po.solana_destination_masked : "NOT SET (.ENV)";
+    $("payoutMeta").textContent = "DEST: " + destTxt + " | RESERVE " + Number(po.sol_reserve_sol ?? 1.0).toFixed(2) + " SOL";
+    if (!isLivePayout) {
+      $("pkLbl1").textContent = "PAPER EQUITY";
+      $("pkVal1").textContent = fmtUsd(po.paper_equity ?? st.equity);
+      $("pkLbl2").textContent = "BASE FLOOR";
+      $("pkVal2").textContent = fmtUsd(po.paper_base_usd ?? 10000);
+      $("pkLbl3").textContent = "TOTAL SWEPT";
+      $("pkVal3").textContent = fmtUsd(po.paper_swept_usd ?? 0);
+      $("pkLbl4").textContent = "SWEEPABLE";
+      $("pkVal4").textContent = fmtUsd(po.paper_available_usd ?? 0);
+      $("payoutAmtInput").placeholder = "Amount ($)";
+      $("btnPayoutSubmit").textContent = "SIMULATE PAYOUT (PAPER)";
+    } else {
+      $("pkLbl1").textContent = "LIVE SOL BAL";
+      $("pkVal1").textContent = po.live_sol_balance != null ? Number(po.live_sol_balance).toFixed(4) + " SOL" : "FETCH ON SWEEP";
+      $("pkLbl2").textContent = "RESERVE FLOOR";
+      $("pkVal2").textContent = Number(po.sol_reserve_sol ?? 1.0).toFixed(2) + " SOL";
+      $("pkLbl3").textContent = "DEST (.ENV)";
+      $("pkVal3").textContent = destTxt;
+      $("pkLbl4").textContent = "SWEEPABLE SOL";
+      $("pkVal4").textContent = po.live_sweepable_sol != null ? Number(po.live_sweepable_sol).toFixed(4) + " SOL" : "CHECK RESERVE";
+      $("payoutAmtInput").placeholder = "Amount (SOL)";
+      $("btnPayoutSubmit").textContent = "SWEEP PROFITS (SOL)";
+    }
+    if (po.hl_trade_only_note) {
+      $("hlTradeNote").textContent = "HYPERLIQUID: " + po.hl_trade_only_note;
+    }
+    if (po.hl_withdraw_url) {
+      $("hlWithdrawLink").href = po.hl_withdraw_url;
+    }
+    const poRows = po.recent_payouts || [];
+    const poTbody = $("payoutTbody");
+    if (!poRows.length) {
+      poTbody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted); text-align:center; padding:8px 6px;">NO PAYOUTS RECORDED YET</td></tr>';
+    } else {
+      poTbody.innerHTML = poRows.map(p => {
+        const amtStr = p.asset === "SOL"
+          ? Number(p.amount_native || 0).toFixed(4) + " SOL"
+          : fmtUsd(p.amount_usd || 0);
+        const stCls = p.status === "CONFIRMED" || p.status === "SIMULATED" ? "verdict-pass" : "verdict-block";
+        return `<tr><td>${fmtCetTime(p.ts)}</td><td>${escHtml(p.venue)}</td><td style="font-weight:800; color:var(--cyan);">${amtStr}</td><td>${escHtml(p.destination)}</td><td><span class="${stCls}">${escHtml(p.status)}</span></td></tr>`;
+      }).join("");
+    }
+    if (typeof syncPayoutSubmitState === "function") syncPayoutSubmitState();
+
     // Bottom Telemetry Ribbon
     const evts = (st.recent_events || []).slice(0, 6).map(e =>
       `<b>[${fmtCetTime(e.ts)} ${e.agent.toUpperCase()}]</b> ${e.event_type}: ${e.message}`
@@ -1987,6 +2378,107 @@
     clearTimeout(killArmTimer);
     btn.classList.remove("armed");
     sendAction(isCurrentlyKilled ? "clear_kill" : "kill", btn);
+  });
+
+  // ==================== CONTROL DECK & PAYOUT HANDLERS ====================
+  async function postJson(url, payload, btnEl) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (btnEl) {
+        const rect = btnEl.getBoundingClientRect();
+        triggerExplosion(rect.left + rect.width / 2, rect.top + rect.height / 2, (res.ok && data.ok) ? "#00f6ff" : "#ff1f8f", 1.2);
+      }
+      return { ok: res.ok && Boolean(data.ok), data };
+    } catch (e) {
+      return { ok: false, data: { error: "NETWORK ERROR" } };
+    }
+  }
+
+  $("btnEmergPause").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const act = btn.dataset.nextAction || "pause";
+    const { ok, data } = await postJson("/api/control/pause", { action: act }, btn);
+    showToast(ok ? ("CONTROL: " + act.toUpperCase() + " APPLIED") : (data.error || "CONTROL FAILED"), !ok || act === "pause");
+    pollState();
+  });
+
+  $("btnForcePaper").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const { ok, data } = await postJson("/api/control/pause", { action: "paper" }, btn);
+    showToast(ok ? "MODE FORCED TO PAPER" : (data.error || "FORCE PAPER FAILED"), !ok);
+    pollState();
+  });
+
+  $("btnArmLive").addEventListener("click", () => {
+    if ($("btnArmLive").disabled) return;
+    $("liveConfirmBox").classList.add("open");
+    $("liveConfirmInput").value = "";
+    $("btnConfirmLive").disabled = true;
+    $("liveConfirmInput").focus();
+  });
+
+  $("btnCancelLive").addEventListener("click", () => {
+    $("liveConfirmBox").classList.remove("open");
+    $("liveConfirmInput").value = "";
+    $("btnConfirmLive").disabled = true;
+  });
+
+  $("liveConfirmInput").addEventListener("input", () => {
+    $("btnConfirmLive").disabled = $("liveConfirmInput").value.trim() !== "LIVE";
+  });
+
+  $("btnConfirmLive").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const confirm = $("liveConfirmInput").value.trim();
+    const { ok, data } = await postJson("/api/control/go_live", { confirm }, btn);
+    if (ok) {
+      $("liveConfirmBox").classList.remove("open");
+      $("liveConfirmInput").value = "";
+      showToast("LIVE MODE ARMED", false);
+    } else {
+      showToast(data.error || "GO-LIVE BLOCKED", true);
+    }
+    pollState();
+  });
+
+  function syncPayoutSubmitState() {
+    const amt = parseFloat($("payoutAmtInput").value);
+    const conf = $("payoutConfirmInput").value.trim();
+    $("btnPayoutSubmit").disabled = !(Number.isFinite(amt) && amt > 0 && conf === "PAYOUT");
+  }
+  $("payoutAmtInput").addEventListener("input", syncPayoutSubmitState);
+  $("payoutConfirmInput").addEventListener("input", syncPayoutSubmitState);
+
+  $("btnPayoutMax").addEventListener("click", () => {
+    const po = (liveState && liveState.payout) ? liveState.payout : {};
+    const isLive = String(po.mode || "PAPER").toUpperCase() === "LIVE";
+    const maxVal = isLive ? Number(po.live_sweepable_sol || 0) : Number(po.paper_available_usd || 0);
+    $("payoutAmtInput").value = maxVal > 0 ? (isLive ? maxVal.toFixed(4) : maxVal.toFixed(2)) : "0";
+    syncPayoutSubmitState();
+  });
+
+  $("btnPayoutSubmit").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const po = (liveState && liveState.payout) ? liveState.payout : {};
+    const isLive = String(po.mode || "PAPER").toUpperCase() === "LIVE";
+    const venue = isLive ? "SOLANA" : "PAPER";
+    const amount = parseFloat($("payoutAmtInput").value);
+    const confirm = $("payoutConfirmInput").value.trim();
+    const { ok, data } = await postJson("/api/payout", { venue, amount, confirm }, btn);
+    if (ok) {
+      $("payoutAmtInput").value = "";
+      $("payoutConfirmInput").value = "";
+      syncPayoutSubmitState();
+      showToast(isLive ? ("SOL SWEEP SUBMITTED") : ("PAPER PAYOUT SIMULATED: " + fmtUsd(data.amount_usd)), false);
+    } else {
+      showToast(data.error || "PAYOUT REJECTED", true);
+    }
+    pollState();
   });
 
   // Live CET digital clock + subtle rhythmic daemon heartbeat pulse
