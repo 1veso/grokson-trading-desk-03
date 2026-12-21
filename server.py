@@ -21,6 +21,7 @@ from agents.monitor import MonitorAgent
 from agents.reporter import ReporterAgent
 from controls import ManualCloseError, build_go_live_guard, handle_control_go_live, handle_control_pause, manual_close_position
 from payouts import execute_payout, get_payout_status
+import tax
 
 STATIC_INDEX = DESK_ROOT / "static" / "index.html"
 SNAPSHOT_FILE = DATA_DIR / "live_snapshot.json"
@@ -277,6 +278,45 @@ def compute_promotion_check(closed_rows: List[Any]) -> Dict[str, Any]:
         "drop_best_3_net_usd": drop_best_3,
         "stress_2x_slippage_net_usd": stress_2x_slip,
     }
+
+
+_TAX_BACKFILLED_DBS: set[str] = set()
+
+
+def _ensure_tax_backfilled(db: DeskDB, settings: Dict[str, Any]) -> None:
+    key = str(getattr(db, "db_path", DB_PATH))
+    if key in _TAX_BACKFILLED_DBS:
+        return
+    try:
+        tax.backfill_closed_positions(db, settings)
+        _TAX_BACKFILLED_DBS.add(key)
+    except Exception:
+        pass
+
+
+def _tax_summary_state(
+    settings: Dict[str, Any],
+    *,
+    mode: Optional[str] = None,
+    year: Optional[int] = None,
+) -> Dict[str, Any]:
+    try:
+        db = DeskDB(DB_PATH)
+        _ensure_tax_backfilled(db, settings)
+        return tax.get_tax_summary(db, settings, mode=mode, year=year)
+    except Exception as exc:
+        eff_mode = str(mode or settings.get("mode", "PAPER")).upper()
+        return {
+            "disclaimer": tax.DISCLAIMER,
+            "mode": eff_mode,
+            "tax_year": int(year) if year is not None else tax.tax_year_berlin(),
+            "usd_eur_rate": float((settings.get("tax") or {}).get("fallback_usd_eur_rate", 0.92)),
+            "fx_source": "fallback",
+            "buckets": {},
+            "totals": {"trades": 0, "net_pnl_usd": 0.0, "net_pnl_eur": 0.0, "estimated_tax_eur": 0.0, "net_after_tax_eur": 0.0},
+            "recent": [],
+            "error": str(exc),
+        }
 
 
 def build_live_state() -> Dict[str, Any]:
@@ -574,6 +614,7 @@ def build_live_state() -> Dict[str, Any]:
         "mode": mode,
         "go_live_guard": go_live_guard,
         "payout": payout_state,
+        "tax_summary": _tax_summary_state(settings),
         "meme_ab_test": _meme_ab_summary(),
         "smart_wallets_stats": _smart_wallets_stats(),
         "copy_signals": _copy_signals_state(limit=12),
@@ -753,6 +794,51 @@ class DeskHandler(BaseHTTPRequestHandler):
                 self._send_json(query_signals(limit=limit, offset=offset, verdict=verdict, lane=lane, q=q), 200)
             except Exception as exc:
                 self._send_json({"error": "signals_error", "detail": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/tax/summary":
+            try:
+                qs = parse_qs(parsed.query)
+                settings = load_settings()
+                raw_mode = (qs.get("mode") or [""])[0].strip().upper() or None
+                if raw_mode and raw_mode not in ("PAPER", "LIVE"):
+                    self._send_json({"error": "invalid_mode"}, 400)
+                    return
+                raw_year = (qs.get("year") or [""])[0].strip()
+                year_val: Optional[int] = None
+                if raw_year:
+                    try:
+                        year_val = int(raw_year)
+                    except ValueError:
+                        self._send_json({"error": "invalid_year"}, 400)
+                        return
+                self._send_json(_tax_summary_state(settings, mode=raw_mode, year=year_val), 200)
+            except Exception as exc:
+                self._send_json({"error": "tax_summary_error", "detail": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/tax/export.csv":
+            try:
+                qs = parse_qs(parsed.query)
+                settings = load_settings()
+                db = DeskDB(DB_PATH)
+                _ensure_tax_backfilled(db, settings)
+                raw_mode = (qs.get("mode") or [""])[0].strip().upper()
+                eff_mode = raw_mode if raw_mode in ("PAPER", "LIVE") else str(settings.get("mode", "PAPER")).upper()
+                raw_year = (qs.get("year") or [""])[0].strip()
+                eff_year = int(raw_year) if raw_year else tax.tax_year_berlin()
+                csv_text = tax.export_tax_csv(db, settings, mode=eff_mode, year=eff_year)
+                raw_bytes = csv_text.encode("utf-8")
+                fname = f"grokson-tax-DE-{eff_mode}-{eff_year}.csv"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(raw_bytes)))
+                self.end_headers()
+                self.wfile.write(raw_bytes)
+            except Exception as exc:
+                self._send_json({"error": "tax_export_error", "detail": str(exc)}, 500)
             return
 
         if parsed.path == "/api/status":

@@ -9,6 +9,7 @@ from db import DeskDB, load_settings
 from feeds import hl_clearinghouse_state, solana_sol_balance, solana_usdc_balance
 from governor import RiskGovernor
 import ab_shadow
+import tax
 import smart_wallets
 from feeds import jupiter_sell_price
 
@@ -315,6 +316,7 @@ class MonitorAgent:
         total_fees = round(entry_fee_part + px * pq * fee_rate, 4)
         net = round(gross - total_fees - fund_part - slip_part, 4)
         pid = f"{pos['id']}-P2R"
+        closed_ts = time.time()
         with self.db.connect() as conn:
             conn.execute(
                 """INSERT INTO positions (id, ticket_id, opened_at, closed_at, lane, venue, symbol, group_name, side,
@@ -322,7 +324,7 @@ class MonitorAgent:
                    stop_cloid, rule_hash, status, exit_reason, exit_price, gross_pnl_usd, fees_usd, funding_usd, slippage_usd, net_pnl_usd,
                    initial_stop_price, peak_price, trailing_active, partial_taken)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'CLOSED','PARTIAL_2R',?,?,?,?,?,?,?,?,0,1)""",
-                (pid, pos["ticket_id"], pos["opened_at"], time.time(), pos["lane"], pos["venue"], pos["symbol"], pos["group_name"], pos["side"],
+                (pid, pos["ticket_id"], pos["opened_at"], closed_ts, pos["lane"], pos["venue"], pos["symbol"], pos["group_name"], pos["side"],
                  entry, float(pos["stop_price"]), float(pos["target_price"]), float(pos["r_unit"]), pq, float(pos["notional_usd"]) * frac,
                  float(pos["risk_usd"]) * frac, 0.0, int(pos["bars_held"]), int(pos["max_bars"]), None, pos["rule_hash"],
                  px, gross, total_fees, fund_part, slip_part, net, pos.get("initial_stop_price"), px))
@@ -342,6 +344,30 @@ class MonitorAgent:
                 ab_shadow.mirror_a_leg(conn, pos["id"], gross, total_fees, slip_part, net, False, px, "PARTIAL_2R")
         self.governor.record_daily_pnl(net)
         self.db.log_event("monitor", "PARTIAL_TAKEN", f"{pos['symbol']} PARTIAL_2R {frac:.0%} @ {px:.6g} net=${net:+.2f} quote_source={quote_source}", symbol=pos["symbol"])
+        try:
+            tax.record_trade_tax(
+                self.db,
+                self.settings,
+                position_id=pid,
+                event_kind="PARTIAL",
+                lane=str(pos["lane"]),
+                venue=str(pos["venue"]),
+                symbol=str(pos["symbol"]),
+                side=str(pos.get("side") or "LONG"),
+                opened_at=float(pos["opened_at"]),
+                closed_at=closed_ts,
+                qty=pq,
+                entry_price=entry,
+                exit_price=px,
+                gross_pnl_usd=gross,
+                fees_usd=total_fees,
+                funding_usd=fund_part,
+                slippage_usd=slip_part,
+                net_pnl_usd=net,
+                note=f"PARTIAL_2R:{quote_source}",
+            )
+        except Exception:
+            pass
         return {"side": str(pos.get("side") or "LONG").upper(), "position_id": pid, "symbol": pos["symbol"], "exit_reason": "PARTIAL_2R", "exit_price": px, "net_pnl_usd": net,
                 "partial": True, "remaining_qty": pos["qty"], "new_stop": pos["stop_price"],
                 "fraction": frac, "lane": pos["lane"], "quote_source": quote_source}
@@ -464,6 +490,7 @@ class MonitorAgent:
         funding_usd = float(pos.get("funding_usd", 0.0))
         slippage_usd = round(float(pos.get("slippage_usd", 0.0)) + stop_slip_usd, 4)
         net = round(gross - total_fees - funding_usd - slippage_usd, 4)
+        closed_ts = time.time()
         with self.db.connect() as conn:
             cur = conn.execute(
                 """
@@ -472,7 +499,7 @@ class MonitorAgent:
                     gross_pnl_usd=?, fees_usd=?, funding_usd=?, slippage_usd=?, net_pnl_usd=?
                 WHERE id=? AND status IN ('OPEN', 'UNPRICED')
                 """,
-                (float(pos["stop_price"]), time.time(), bars_held, reason, exit_px, gross, total_fees, funding_usd, slippage_usd, net, pos["id"]),
+                (float(pos["stop_price"]), closed_ts, bars_held, reason, exit_px, gross, total_fees, funding_usd, slippage_usd, net, pos["id"]),
             )
             if cur.rowcount == 0:
                 self.active_positions.pop(pos["id"], None)
@@ -501,6 +528,30 @@ class MonitorAgent:
                 pass
         self.governor.record_daily_pnl(net)
         self.db.log_event("monitor", "POSITION_CLOSED", f"{pos['symbol']} closed via {reason} @ {exit_px:.6g} net=${net:+.2f} quote_source={quote_source}", symbol=pos["symbol"])
+        try:
+            tax.record_trade_tax(
+                self.db,
+                self.settings,
+                position_id=str(pos["id"]),
+                event_kind="CLOSE",
+                lane=str(pos["lane"]),
+                venue=str(pos["venue"]),
+                symbol=str(pos["symbol"]),
+                side=str(pos.get("side") or "LONG"),
+                opened_at=float(pos["opened_at"]),
+                closed_at=closed_ts,
+                qty=qty,
+                entry_price=entry_px,
+                exit_price=exit_px,
+                gross_pnl_usd=gross,
+                fees_usd=total_fees,
+                funding_usd=funding_usd,
+                slippage_usd=slippage_usd,
+                net_pnl_usd=net,
+                note=f"{reason}:{quote_source}",
+            )
+        except Exception:
+            pass
         return {"position_id": pos["id"], "symbol": pos["symbol"], "exit_reason": reason, "exit_price": exit_px, "net_pnl_usd": net, "side": str(pos.get("side") or "LONG").upper(), "quote_source": quote_source}
 
     def watchdog_check(self, max_age_s: float = 30.0) -> Dict[str, Any]:

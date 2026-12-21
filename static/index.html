@@ -1529,6 +1529,51 @@
     .pos-prices b { overflow:hidden; text-overflow:ellipsis; }
     .pos-actions .pos-close-btn { width:100%; }
   }
+
+  /* ===== DE TAX RESERVE & LEDGER ===== */
+  .tax-panel { margin-top: 2px; }
+  .tax-hdr-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tax-badge {
+    font-family: var(--font-display); font-size: 9.5px; font-weight: 800; letter-spacing: 1.2px;
+    padding: 3px 8px; border-radius: 3px; border: 1px solid rgba(0, 246, 255, 0.45);
+    background: rgba(0, 246, 255, 0.08); color: var(--cyan);
+  }
+  .tax-badge.live {
+    border-color: rgba(255, 42, 164, 0.65); background: rgba(255, 42, 164, 0.12); color: #ff6ec7;
+  }
+  .tax-export-btn {
+    font-family: var(--font-display); font-size: 9.5px; font-weight: 800; letter-spacing: 1.2px;
+    padding: 4px 10px; border-radius: 3px; text-decoration: none; cursor: pointer;
+    color: var(--emerald, #00ff9d); border: 1px solid rgba(0, 255, 157, 0.5);
+    background: rgba(0, 255, 157, 0.08); transition: background .15s ease, transform .08s ease;
+  }
+  .tax-export-btn:hover { background: rgba(0, 255, 157, 0.18); }
+  .tax-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .tax-buckets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tax-bucket-card {
+    background: rgba(7, 13, 28, 0.72); border: 1px solid rgba(0, 246, 255, 0.2);
+    border-radius: 4px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .tax-bucket-hdr {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    font-family: var(--font-display); font-size: 10.5px; font-weight: 800; letter-spacing: 1px; color: var(--cyan);
+  }
+  .tax-bucket-sub { font-size: 10px; color: var(--text-muted); font-family: var(--font-mono); }
+  .tax-bucket-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+    font-family: var(--font-mono); font-size: 11px;
+  }
+  .tax-b-lbl { font-size: 9px; color: var(--text-muted); letter-spacing: 0.6px; text-transform: uppercase; }
+  .tax-b-val { font-weight: 800; color: var(--text-main); margin-top: 1px; }
+  .tax-table-wrap { max-height: 170px; overflow-y: auto; overflow-x: auto; border: 1px solid rgba(0, 246, 255, 0.14); border-radius: 4px; }
+  .tax-note { font-size: 10px; color: var(--text-muted); letter-spacing: 0.3px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  @media (max-width: 900px) {
+    .tax-buckets { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 600px) {
+    .tax-kpis { grid-template-columns: 1fr; }
+    .tax-bucket-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: 10px; }
+  }
 </style>
 </head>
 <body>
@@ -1819,6 +1864,68 @@
       </div>
     </section>
   </div>
+
+  <section class="hud-panel tax-panel" id="taxPanel">
+    <div class="panel-hdr">
+      <div class="panel-title"><span class="dot"></span>DE TAX RESERVE &amp; LEDGER // §20 &amp; §23 ESTG</div>
+      <div class="tax-hdr-right">
+        <span id="taxModeBadge" class="tax-badge">DE · PAPER SIM</span>
+        <a id="taxExportBtn" class="tax-export-btn" href="/api/tax/export.csv" download>EXPORT CSV ⬇</a>
+      </div>
+    </div>
+    <div class="ops-body">
+      <div class="tax-kpis">
+        <div class="payout-kpi"><div class="payout-kpi-lbl">YTD NET (EUR)</div><div class="payout-kpi-val" id="taxYtdNet">€0.00</div></div>
+        <div class="payout-kpi"><div class="payout-kpi-lbl">EST. TAX RESERVE (EUR)</div><div class="payout-kpi-val pink" id="taxEstReserve">€0.00</div></div>
+        <div class="payout-kpi"><div class="payout-kpi-lbl">AFTER-TAX NET (EUR)</div><div class="payout-kpi-val cyan" id="taxAfterNet">€0.00</div></div>
+      </div>
+      <div class="tax-buckets">
+        <div class="tax-bucket-card">
+          <div class="tax-bucket-hdr">
+            <span id="taxPerpTitle">§ 20 PERPS (26.38%)</span>
+            <span id="taxPerpCounts" class="tax-bucket-sub">0 TRADES · 0W / 0L</span>
+          </div>
+          <div class="tax-bucket-grid">
+            <div><div class="tax-b-lbl">NET EUR</div><div class="tax-b-val" id="taxPerpNet">€0.00</div></div>
+            <div><div class="tax-b-lbl">ALLOWANCE</div><div class="tax-b-val" id="taxPerpAllow">€1,000.00</div></div>
+            <div><div class="tax-b-lbl" id="taxPerpTaxLbl">EST. TAX</div><div class="tax-b-val" id="taxPerpTax">€0.00</div></div>
+          </div>
+        </div>
+        <div class="tax-bucket-card">
+          <div class="tax-bucket-hdr">
+            <span id="taxSpotTitle">§ 23 SPOT (42%)</span>
+            <span id="taxSpotCounts" class="tax-bucket-sub">0 TRADES · 0W / 0L</span>
+          </div>
+          <div class="tax-bucket-grid">
+            <div><div class="tax-b-lbl">NET EUR</div><div class="tax-b-val" id="taxSpotNet">€0.00</div></div>
+            <div><div class="tax-b-lbl">FREIGRENZE</div><div class="tax-b-val" id="taxSpotAllow">€1,000.00</div></div>
+            <div><div class="tax-b-lbl" id="taxSpotTaxLbl">EST. TAX</div><div class="tax-b-val" id="taxSpotTax">€0.00</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="tax-table-wrap">
+        <table class="sig-table">
+          <thead>
+            <tr>
+              <th>TIME (CET)</th>
+              <th>SYMBOL</th>
+              <th>BUCKET</th>
+              <th>KIND</th>
+              <th>NET (EUR)</th>
+              <th>TAX Δ (EUR)</th>
+            </tr>
+          </thead>
+          <tbody id="taxTbody">
+            <tr><td colspan="6" style="color:var(--text-muted); text-align:center; padding:8px 6px;">NO TAX-MARKED TRADES YET</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tax-note">
+        <span>Automated DE estimate (§20 / §23 separate buckets) — export CSV for Steuerberater.</span>
+        <span id="taxFxMeta">FX: --</span>
+      </div>
+    </div>
+  </section>
 
   <!-- ROW 4: BOTTOM NEON TELEMETRY RIBBON -->
   <footer class="ribbon">
@@ -3459,6 +3566,80 @@
       }).join("");
     }
     if (typeof syncPayoutSubmitState === "function") syncPayoutSubmitState();
+
+    // DE Tax Reserve & Ledger
+    const tx = st.tax_summary;
+    if (tx) {
+      const fmtEur = (v, signed = false) => {
+        const n = Number(v || 0);
+        const s = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (signed) return (n > 0 ? "+€" : n < 0 ? "-€" : "€") + s;
+        return (n < 0 ? "-€" : "€") + s;
+      };
+      const isLiveTax = String(tx.mode || st.mode || "PAPER").toUpperCase() === "LIVE";
+      const badgeEl = $("taxModeBadge");
+      badgeEl.textContent = isLiveTax ? `DE · LIVE TAX · ${tx.tax_year}` : `DE · PAPER SIM · ${tx.tax_year}`;
+      badgeEl.classList.toggle("live", isLiveTax);
+      $("taxExportBtn").href = `/api/tax/export.csv?mode=${encodeURIComponent(tx.mode || "PAPER")}&year=${encodeURIComponent(tx.tax_year || "")}`;
+
+      const tot = tx.totals || {};
+      const ytdNetEl = $("taxYtdNet");
+      ytdNetEl.textContent = fmtEur(tot.net_pnl_eur, true);
+      ytdNetEl.style.color = Number(tot.net_pnl_eur || 0) >= 0 ? "var(--emerald, #00ff9d)" : "var(--crimson, #ff3b7f)";
+      $("taxEstReserve").textContent = fmtEur(tot.estimated_tax_eur || 0, false);
+      const afterEl = $("taxAfterNet");
+      afterEl.textContent = fmtEur(tot.net_after_tax_eur || 0, true);
+      afterEl.style.color = Number(tot.net_after_tax_eur || 0) >= 0 ? "var(--cyan)" : "var(--crimson, #ff3b7f)";
+
+      const b20 = (tx.buckets || {}).DE_20_TERMINGESCHAEFT || {};
+      const b23 = (tx.buckets || {}).DE_23_PRIVATES_VERAEUSSERUNGSGESCHAEFT || {};
+
+      $("taxPerpTitle").textContent = `§ 20 PERPS (${Number(b20.effective_rate_pct || 26.375).toFixed(2)}%)`;
+      $("taxPerpCounts").textContent = `${b20.trades || 0} TRADES · ${b20.wins || 0}W / ${b20.losses || 0}L`;
+      $("taxPerpNet").textContent = fmtEur(b20.net_pnl_eur || 0, true);
+      $("taxPerpNet").style.color = Number(b20.net_pnl_eur || 0) >= 0 ? "var(--emerald, #00ff9d)" : "var(--crimson, #ff3b7f)";
+      $("taxPerpAllow").textContent = fmtEur(b20.allowance_or_freigrenze_eur ?? 1000, false);
+      if (Number(b20.loss_carryforward_eur || 0) > 0) {
+        $("taxPerpTaxLbl").textContent = "LOSS C/F";
+        $("taxPerpTax").textContent = fmtEur(-Number(b20.loss_carryforward_eur), false);
+        $("taxPerpTax").style.color = "#ffb84d";
+      } else {
+        $("taxPerpTaxLbl").textContent = "EST. TAX";
+        $("taxPerpTax").textContent = fmtEur(b20.estimated_tax_eur || 0, false);
+        $("taxPerpTax").style.color = Number(b20.estimated_tax_eur || 0) > 0 ? "#ff6ec7" : "var(--text-main)";
+      }
+
+      $("taxSpotTitle").textContent = `§ 23 SPOT (${Number(b23.effective_rate_pct || 42.0).toFixed(0)}%)`;
+      $("taxSpotCounts").textContent = `${b23.trades || 0} TRADES · ${b23.wins || 0}W / ${b23.losses || 0}L`;
+      $("taxSpotNet").textContent = fmtEur(b23.net_pnl_eur || 0, true);
+      $("taxSpotNet").style.color = Number(b23.net_pnl_eur || 0) >= 0 ? "var(--emerald, #00ff9d)" : "var(--crimson, #ff3b7f)";
+      $("taxSpotAllow").textContent = fmtEur(b23.allowance_or_freigrenze_eur ?? 1000, false);
+      if (Number(b23.loss_carryforward_eur || 0) > 0) {
+        $("taxSpotTaxLbl").textContent = "LOSS C/F";
+        $("taxSpotTax").textContent = fmtEur(-Number(b23.loss_carryforward_eur), false);
+        $("taxSpotTax").style.color = "#ffb84d";
+      } else {
+        $("taxSpotTaxLbl").textContent = "EST. TAX";
+        $("taxSpotTax").textContent = fmtEur(b23.estimated_tax_eur || 0, false);
+        $("taxSpotTax").style.color = Number(b23.estimated_tax_eur || 0) > 0 ? "#ff6ec7" : "var(--text-main)";
+      }
+
+      $("taxFxMeta").textContent = `USD/EUR: ${Number(tx.usd_eur_rate || 0.92).toFixed(4)} (${tx.fx_source || "fallback"})`;
+
+      const txRows = tx.recent || [];
+      const txTbody = $("taxTbody");
+      if (!txRows.length) {
+        txTbody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted); text-align:center; padding:8px 6px;">NO TAX-MARKED TRADES YET</td></tr>';
+      } else {
+        txTbody.innerHTML = txRows.map(r => {
+          const bLbl = r.tax_bucket === "DE_20_TERMINGESCHAEFT" ? "§20 PERP" : "§23 SPOT";
+          const netCls = Number(r.net_pnl_eur || 0) >= 0 ? "verdict-pass" : "verdict-block";
+          const dVal = Number(r.tax_delta_eur || 0);
+          const dColor = dVal > 0 ? "#ff6ec7" : dVal < 0 ? "var(--emerald, #00ff9d)" : "var(--text-muted)";
+          return `<tr><td>${fmtCetTime(r.closed_at)}</td><td style="font-weight:800; color:var(--cyan);">${escHtml(r.symbol)}</td><td>${bLbl}</td><td>${escHtml(r.event_kind)}</td><td><span class="${netCls}">${fmtEur(r.net_pnl_eur, true)}</span></td><td style="font-weight:800; color:${dColor};">${fmtEur(dVal, true)}</td></tr>`;
+        }).join("");
+      }
+    }
 
     // Bottom Telemetry Ribbon
     const evts = (st.recent_events || []).slice(0, 6).map(e =>

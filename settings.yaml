@@ -176,3 +176,14 @@ copy_signals:
   rank_boost_single: 1.25
   rank_boost_multi: 1.60
   min_buy_sol: 0.25
+
+tax:
+  jurisdiction: DE
+  base_currency: EUR
+  perp_abgeltungsteuer_pct: 25.0      # § 20 Abs. 2 S. 1 Nr. 3 EStG base rate
+  soli_pct: 5.5                       # Solidaritätszuschlag (25% * 1.055 = 26.375% without KiSt)
+  kirchensteuer_pct: 0.0              # Set 8.0 (BY/BW) or 9.0 (other states) if applicable
+  spot_income_tax_pct: 42.0           # § 23 EStG personal marginal rate for Solana spot memes (<1y)
+  sparer_pauschbetrag_eur: 1000.0     # § 20 annual allowance (1000 single / 2000 married)
+  freigrenze_23_eur: 1000.0           # § 23 annual Freigrenze (since 2024; >= 1000 taxes full amount)
+  fallback_usd_eur_rate: 0.92         # Used only if live ECB/FX lookup is unreachable

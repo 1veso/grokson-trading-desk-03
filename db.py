@@ -247,6 +247,44 @@ CREATE TABLE IF NOT EXISTS heartbeats (
     detail TEXT
 );
 
+CREATE TABLE IF NOT EXISTS tax_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    tax_year INTEGER NOT NULL,
+    mode TEXT NOT NULL,
+    position_id TEXT NOT NULL,
+    event_kind TEXT NOT NULL,
+    lane TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    tax_bucket TEXT NOT NULL,
+    opened_at REAL NOT NULL,
+    closed_at REAL NOT NULL,
+    holding_days REAL NOT NULL,
+    qty REAL NOT NULL,
+    entry_price REAL NOT NULL,
+    exit_price REAL NOT NULL,
+    gross_pnl_usd REAL NOT NULL,
+    fees_usd REAL NOT NULL,
+    funding_usd REAL NOT NULL,
+    slippage_usd REAL NOT NULL,
+    net_pnl_usd REAL NOT NULL,
+    usd_eur_rate REAL NOT NULL,
+    fx_source TEXT NOT NULL,
+    gross_pnl_eur REAL NOT NULL,
+    fees_eur REAL NOT NULL,
+    net_pnl_eur REAL NOT NULL,
+    tax_delta_eur REAL NOT NULL,
+    bucket_ytd_net_eur REAL NOT NULL,
+    bucket_ytd_tax_eur REAL NOT NULL,
+    note TEXT,
+    UNIQUE(position_id, event_kind, closed_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tax_ledger_ym ON tax_ledger(tax_year, mode, tax_bucket);
+CREATE INDEX IF NOT EXISTS idx_tax_ledger_pos ON tax_ledger(position_id, event_kind);
+
 CREATE TABLE IF NOT EXISTS payouts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
