@@ -1,0 +1,708 @@
+"""Local HTTP telemetry & Neon New-Wave Retro Desktop HUD server bound strictly to 127.0.0.1:8788."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+
+import requests
+
+from db import DATA_DIR, DESK_ROOT, KILL_FILE, DeskDB, load_settings
+DB_PATH = DATA_DIR / "desk.db"
+from governor import RiskGovernor
+from agents.monitor import MonitorAgent
+from agents.reporter import ReporterAgent
+
+STATIC_INDEX = DESK_ROOT / "static" / "index.html"
+SNAPSHOT_FILE = DATA_DIR / "live_snapshot.json"
+HOST = os.getenv("DESK_HOST", "127.0.0.1")
+PORT = int(os.environ.get("DESK_PORT", "8788"))
+HL_INFO_URL = "https://api.hyperliquid.xyz/info"
+
+AGENT_ORDER = ["scout", "verifier", "lab", "cost", "planner", "executor", "monitor", "reporter"]
+
+_MIDS_LOCK = threading.Lock()
+_MIDS_CACHE: Dict[str, Any] = {"mids": {}, "updated_at": 0.0, "ok": False}
+_HL_SESSION = requests.Session()
+_HL_SESSION.headers.update({"User-Agent": "grokson-hud/2.0", "Content-Type": "application/json"})
+
+
+def _refresh_hl_mids_once() -> None:
+    try:
+        resp = _HL_SESSION.post(HL_INFO_URL, json={"type": "allMids"}, timeout=3.0)
+        if resp.status_code == 200:
+            raw = resp.json()
+            if isinstance(raw, dict):
+                parsed = {}
+                for k, v in raw.items():
+                    try:
+                        parsed[str(k).upper()] = float(v)
+                    except (TypeError, ValueError):
+                        pass
+                with _MIDS_LOCK:
+                    _MIDS_CACHE["mids"] = parsed
+                    _MIDS_CACHE["updated_at"] = time.time()
+                    _MIDS_CACHE["ok"] = True
+    except Exception:
+        pass
+
+
+def _mids_poller_loop() -> None:
+    while True:
+        _refresh_hl_mids_once()
+        time.sleep(5.0)
+
+
+def get_cached_mids() -> Dict[str, Any]:
+    with _MIDS_LOCK:
+        return {
+            "mids": dict(_MIDS_CACHE["mids"]),
+            "updated_at": _MIDS_CACHE["updated_at"],
+            "ok": _MIDS_CACHE["ok"],
+        }
+
+
+def _ro_connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=2.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _normalize_fail_reason(reason: str) -> str:
+    if not reason:
+        return "unknown"
+    head = reason.split(":", 1)[0].strip()
+    return head or reason[:32]
+
+
+def _meme_ab_summary() -> Dict[str, Any]:
+    try:
+        import ab_shadow
+        with _ro_connect() as conn:
+            return ab_shadow.summary(conn)
+    except Exception as exc:
+        return {"error": str(exc)[:120]}
+
+
+def _smart_wallets_stats() -> Dict[str, Any]:
+    try:
+        import smart_wallets
+        with _ro_connect() as conn:
+            return smart_wallets.get_stats(conn)
+    except Exception as exc:
+        return {"error": str(exc)[:120]}
+
+
+def _copy_signals_state(limit: int = 12) -> Dict[str, Any]:
+    try:
+        import copy_signals
+        with _ro_connect() as conn:
+            return copy_signals.get_copy_signals_state(conn, limit=limit)
+    except Exception as exc:
+        return {
+            "watched_wallets": 0,
+            "last_poll_ts": 0.0,
+            "total_detections": 0,
+            "kolscan_last_refresh_ts": 0.0,
+            "recent": [],
+            "error": str(exc)[:120],
+        }
+
+
+def compute_position_leverage(
+    lane: str,
+    notional_usd: float,
+    equity_usd: float,
+    perp_leverage: float = 20.0,
+) -> Dict[str, float]:
+    """Compute applied account leverage, exchange margin leverage, and margin used for a position."""
+    is_perp = str(lane or "").lower() == "perp"
+    margin_lev = float(perp_leverage) if is_perp else 1.0
+    if margin_lev <= 0.0:
+        margin_lev = 1.0
+    notional = float(notional_usd or 0.0)
+    eq = float(equity_usd or 0.0)
+    margin_usd = round(notional / margin_lev, 2)
+    applied_lev = round(notional / eq, 2) if eq > 0.0 else 0.0
+    return {
+        "applied_leverage": applied_lev,
+        "margin_leverage": round(margin_lev, 2),
+        "margin_usd": margin_usd,
+    }
+
+
+def compute_promotion_check(closed_rows: List[Any]) -> Dict[str, Any]:
+    """Paper Week promotion robustness check: drop-best-3 winners and 2x slippage stress test."""
+    net_pnls = [float(r["net_pnl_usd"] or 0.0) for r in closed_rows]
+    slippages = [float((r["slippage_usd"] if "slippage_usd" in r.keys() else 0.0) or 0.0) if hasattr(r, "keys") else float(r.get("slippage_usd") or 0.0) for r in closed_rows]
+    total_net = round(sum(net_pnls), 4)
+    total_slip = round(sum(slippages), 4)
+    wins_desc = sorted((p for p in net_pnls if p > 0.0), reverse=True)
+    top3_sum = sum(wins_desc[:3])
+    drop_best_3 = round(total_net - top3_sum, 4)
+    stress_2x_slip = round(total_net - total_slip, 4)
+    return {
+        "closed_trades": len(closed_rows),
+        "meaningful": len(closed_rows) >= 4,
+        "total_net_usd": total_net,
+        "total_slippage_usd": total_slip,
+        "drop_best_3_net_usd": drop_best_3,
+        "stress_2x_slippage_net_usd": stress_2x_slip,
+    }
+
+
+def build_live_state() -> Dict[str, Any]:
+    now = time.time()
+    settings = load_settings()
+    mids_info = get_cached_mids()
+    mids = mids_info["mids"]
+
+    start_equity = float(settings.get("paper_equity", 10000.0))
+    mode = str(settings.get("mode", "PAPER")).upper()
+
+    with _ro_connect() as conn:
+        meta_rows = conn.execute("SELECT key, value FROM meta").fetchall()
+        meta = {r["key"]: r["value"] for r in meta_rows}
+
+        # Open positions + stop order status
+        pos_rows = conn.execute(
+            """
+            SELECT p.*, o.status AS stop_order_status
+            FROM positions p
+            LEFT JOIN orders o ON o.cloid = p.stop_cloid
+            WHERE p.status IN ('OPEN', 'UNPRICED')
+            ORDER BY p.opened_at ASC
+            """
+        ).fetchall()
+
+        closed_rows = conn.execute(
+            """
+            SELECT id, symbol, lane, opened_at, closed_at, net_pnl_usd, slippage_usd, exit_reason
+            FROM positions
+            WHERE status = 'CLOSED'
+            ORDER BY closed_at ASC
+            """
+        ).fetchall()
+
+        hb_rows = conn.execute("SELECT agent, ts, status, detail FROM heartbeats").fetchall()
+        hb_map = {r["agent"]: dict(r) for r in hb_rows}
+
+        sig_count = int(conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0])
+        evt_count = int(conn.execute("SELECT COUNT(*) FROM events").fetchone()[0])
+
+        sig_rows = conn.execute(
+            """
+            SELECT id, ts, lane, symbol, mint, close_price, rel_vol, spread_bp, rank_score, status, first_fail, payload_json
+            FROM signals
+            ORDER BY id DESC
+            LIMIT 25
+            """
+        ).fetchall()
+
+        pend_rows = conn.execute(
+            "SELECT lane, risk_pct FROM tickets WHERE status IN ('APPROVED', 'PENDING')"
+        ).fetchall()
+
+        fail_rows = conn.execute(
+            "SELECT first_fail FROM signals WHERE first_fail IS NOT NULL AND first_fail != ''"
+        ).fetchall()
+
+        evt_rows = conn.execute(
+            """
+            SELECT id, ts, agent, level, event_type, symbol, message
+            FROM events
+            ORDER BY id DESC
+            LIMIT 12
+            """
+        ).fetchall()
+
+        # Meme discovery & tripwire telemetry
+        meme_total = int(conn.execute("SELECT COUNT(*) FROM signals WHERE lane='meme'").fetchone()[0])
+        meme_unique = int(
+            conn.execute("SELECT COUNT(DISTINCT COALESCE(mint, symbol)) FROM signals WHERE lane='meme'").fetchone()[0]
+        )
+        meme_last_row = conn.execute("SELECT MAX(ts) FROM signals WHERE lane='meme'").fetchone()
+        meme_last_ts = float(meme_last_row[0]) if meme_last_row and meme_last_row[0] else 0.0
+        meme_rug_blocks = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM signals WHERE lane='meme' AND LOWER(COALESCE(first_fail,'')) LIKE '%rug%'"
+            ).fetchone()[0]
+        )
+        meme_liq_blocks = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM signals WHERE lane='meme' AND LOWER(COALESCE(first_fail,'')) LIKE '%liq%'"
+            ).fetchone()[0]
+        )
+        meme_brk_blocks = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM signals WHERE lane='meme' AND LOWER(COALESCE(first_fail,'')) LIKE '%breakout%'"
+            ).fetchone()[0]
+        )
+        meme_pass = int(
+            conn.execute("SELECT COUNT(*) FROM signals WHERE lane='meme' AND status='PASS'").fetchone()[0]
+        )
+
+        tripwire_counts = {"DEV_SOLD": 0, "HOLDERS_EXIT": 0, "LP_PULLED": 0, "POOL_GONE": 0}
+        for key in list(tripwire_counts.keys()):
+            c_pos = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM positions WHERE UPPER(COALESCE(exit_reason,'')) LIKE ?",
+                    (f"%{key}%",),
+                ).fetchone()[0]
+            )
+            c_evt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM events WHERE UPPER(COALESCE(event_type,'')) LIKE ? OR UPPER(COALESCE(message,'')) LIKE ?",
+                    (f"%{key}%", f"%{key}%"),
+                ).fetchone()[0]
+            )
+            tripwire_counts[key] = max(c_pos, c_evt)
+
+    # Compute live mark-to-market positions
+    positions: List[Dict[str, Any]] = []
+    total_unrealized_pnl = 0.0
+    total_open_risk_pct = 0.0
+    any_unarmed_stop = False
+
+    for r in pos_rows:
+        sym = str(r["symbol"]).upper()
+        clean_sym = sym.replace("-PERP", "").replace("-USD", "")
+        entry_px = float(r["entry_price"])
+        stop_px = float(r["stop_price"])
+        target_px = float(r["target_price"])
+        qty = float(r["qty"])
+        r_unit = float(r["r_unit"] or 0.0)
+        side = str(r["side"] or "LONG").upper()
+        mark_px = mids.get(clean_sym, mids.get(sym, entry_px))
+        is_live_mark = (clean_sym in mids) or (sym in mids)
+
+        if side == "SHORT":
+            unrl = (entry_px - mark_px) * qty
+            r_mult = ((entry_px - mark_px) / r_unit) if r_unit > 0 else 0.0
+            span = stop_px - target_px
+            progress_pct = ((stop_px - mark_px) / span * 100.0) if span > 0 else 50.0
+            entry_pct = ((stop_px - entry_px) / span * 100.0) if span > 0 else 33.3
+        else:
+            unrl = (mark_px - entry_px) * qty
+            r_mult = ((mark_px - entry_px) / r_unit) if r_unit > 0 else 0.0
+            span = target_px - stop_px
+            progress_pct = ((mark_px - stop_px) / span * 100.0) if span > 0 else 50.0
+            entry_pct = ((entry_px - stop_px) / span * 100.0) if span > 0 else 33.3
+
+        stop_status = str(r["stop_order_status"] or "ARMED").upper()
+        if stop_status != "ARMED":
+            any_unarmed_stop = True
+
+        total_unrealized_pnl += unrl
+        total_open_risk_pct += float(r["risk_pct"] or 0.0)
+
+        positions.append({
+            "id": r["id"],
+            "ticket_id": r["ticket_id"],
+            "symbol": sym,
+            "lane": r["lane"],
+            "venue": r["venue"],
+            "group_name": r["group_name"],
+            "side": side,
+            "entry_price": round(entry_px, 6),
+            "mark_price": round(mark_px, 6),
+            "mark_live": is_live_mark,
+            "stop_price": round(stop_px, 6),
+            "target_price": round(target_px, 6),
+            "peak_price": (round(float(r["peak_price"]), 8) if ("peak_price" in r.keys() and r["peak_price"] is not None) else None),
+            "trailing_active": bool(r["trailing_active"]) if "trailing_active" in r.keys() else False,
+            "partial_taken": bool(r["partial_taken"]) if "partial_taken" in r.keys() else False,
+            "r_unit": round(r_unit, 6),
+            "qty": round(qty, 6),
+            "notional_usd": round(float(r["notional_usd"] or 0.0), 2),
+            "risk_usd": round(float(r["risk_usd"] or 0.0), 2),
+            "risk_pct": round(float(r["risk_pct"] or 0.0) * 100.0, 3),
+            "unrealized_pnl": round(unrl, 4),
+            "r_multiple": round(r_mult, 3),
+            "progress_pct": round(max(0.0, min(100.0, progress_pct)), 2),
+            "entry_pct": round(max(0.0, min(100.0, entry_pct)), 2),
+            "bars_held": int(r["bars_held"] or 0),
+            "max_bars": int(r["max_bars"] or 12),
+            "stop_status": stop_status,
+            "opened_at": float(r["opened_at"] or 0.0),
+            **(lambda raw: (
+                lambda d: {
+                    "copy_tag": d.get("copy_tag"),
+                    "copy_signal_wallets": int(d.get("copy_signal_wallets") or 0),
+                }
+            )(json.loads(raw) if raw else {}))(r["wallet_snap_json"] if "wallet_snap_json" in r.keys() else ""),
+        })
+
+    realized_equity = float(meta.get("paper_equity", str(start_equity)))
+    equity = round(realized_equity + total_unrealized_pnl, 4)
+    perp_lev_cfg = float(settings.get("perp_leverage", 20))
+    for p in positions:
+        lev_info = compute_position_leverage(p["lane"], p["notional_usd"], equity, perp_leverage=perp_lev_cfg)
+        p["applied_leverage"] = lev_info["applied_leverage"]
+        p["margin_leverage"] = lev_info["margin_leverage"]
+        p["margin_usd"] = lev_info["margin_usd"]
+    total_applied_leverage = round(sum(float(p["notional_usd"]) for p in positions) / equity, 2) if equity > 0 else 0.0
+    promotion_check = compute_promotion_check(closed_rows)
+    try:
+        monitor_telemetry = json.loads(meta.get("monitor_telemetry_json") or "{}") if meta.get("monitor_telemetry_json") else {}
+    except Exception:
+        monitor_telemetry = {}
+    monitor_telemetry = {
+        "stall_count": int(monitor_telemetry.get("stall_count") or 0),
+        "longest_gap_s": round(float(monitor_telemetry.get("longest_gap_s") or 0.0), 3),
+        "last_tick_ts": float(monitor_telemetry.get("last_tick_ts") or 0.0),
+        "last_tick_duration_s": round(float(monitor_telemetry.get("last_tick_duration_s") or 0.0), 3),
+    }
+    realized_daily_pnl = float(meta.get("daily_pnl_usd", "0.0"))
+    daily_pnl = round(realized_daily_pnl + total_unrealized_pnl, 4)
+    daily_pnl_pct = round((daily_pnl / start_equity) * 100.0, 4) if start_equity > 0 else 0.0
+
+    # Equity curve: start -> closed trade realized steps -> live MTM point
+    equity_curve: List[Dict[str, Any]] = []
+    daemon_started = float(meta.get("daemon_started_at", "0") or 0)
+    earliest_ts = daemon_started or (now - 1800.0)
+    if closed_rows and closed_rows[0]["opened_at"]:
+        earliest_ts = min(earliest_ts, float(closed_rows[0]["opened_at"]))
+    if positions and positions[0]["opened_at"]:
+        earliest_ts = min(earliest_ts, float(positions[0]["opened_at"]))
+
+    running_eq = start_equity
+    equity_curve.append({"ts": earliest_ts, "equity": round(running_eq, 4), "label": "START"})
+    for cr in closed_rows:
+        pnl = float(cr["net_pnl_usd"] or 0.0)
+        running_eq += pnl
+        equity_curve.append({
+            "ts": float(cr["closed_at"] or now),
+            "equity": round(running_eq, 4),
+            "label": f"{cr['symbol']} {cr['exit_reason'] or 'CLOSED'}",
+        })
+    equity_curve.append({"ts": now, "equity": round(equity, 4), "label": "LIVE MTM"})
+
+    # 8 Agents
+    agents: List[Dict[str, Any]] = []
+    for name in AGENT_ORDER:
+        hb = hb_map.get(name)
+        if hb:
+            ts = float(hb["ts"] or 0.0)
+            age_s = round(max(0.0, now - ts), 1)
+            agents.append({
+                "agent": name,
+                "label": name.upper(),
+                "ts": ts,
+                "age_s": age_s,
+                "status": str(hb["status"] or "OK"),
+                "detail": str(hb["detail"] or ""),
+            })
+        else:
+            agents.append({
+                "agent": name,
+                "label": name.upper(),
+                "ts": 0.0,
+                "age_s": 9999.0,
+                "status": "MISSING",
+                "detail": "No heartbeat",
+            })
+
+    # Recent signals
+    recent_signals: List[Dict[str, Any]] = []
+    for s in sig_rows:
+        st = str(s["status"] or "NEAR_MISS").upper()
+        verdict = "PASS" if st == "PASS" else "BLOCK"
+        recent_signals.append({
+            "id": int(s["id"]),
+            "ts": float(s["ts"] or 0.0),
+            "lane": str(s["lane"] or ""),
+            "symbol": str(s["symbol"] or ""),
+            "mint": s["mint"] or "",
+            "close_price": float(s["close_price"] or 0.0),
+            "rel_vol": round(float(s["rel_vol"] or 0.0), 2),
+            "spread_bp": round(float(s["spread_bp"] or 0.0), 2),
+            "rank_score": round(float(s["rank_score"] or 0.0), 2),
+            "status": st,
+            "verdict": verdict,
+            "trigger_tag": (json.loads(s["payload_json"]).get("trigger_tag") if "payload_json" in s.keys() and s["payload_json"] else None),
+            "copy_tag": (json.loads(s["payload_json"]).get("copy_tag") if "payload_json" in s.keys() and s["payload_json"] else None),
+            "copy_signal_wallets": int((json.loads(s["payload_json"]).get("copy_signal_wallets") or 0) if "payload_json" in s.keys() and s["payload_json"] else 0),
+            "reason": str(s["first_fail"] or ("ALL_GATES_PASSED" if verdict == "PASS" else "BLOCKED")),
+        })
+
+    # Block reason rollups
+    reason_counts: Dict[str, int] = {}
+    for fr in fail_rows:
+        cat = _normalize_fail_reason(str(fr["first_fail"] or ""))
+        reason_counts[cat] = reason_counts.get(cat, 0) + 1
+    block_reasons = [
+        {"reason": k, "count": v}
+        for k, v in sorted(reason_counts.items(), key=lambda kv: kv[1], reverse=True)[:8]
+    ]
+
+    kill_switch = KILL_FILE.exists() or meta.get("kill_switch", "0") == "1"
+    lanes_paused = {
+        "perp": meta.get("lane_paused_perp", "0") == "1",
+        "spot": meta.get("lane_paused_spot", "0") == "1",
+        "meme": meta.get("lane_paused_meme", "0") == "1" or meta.get("lane_paused_meme_rpc", "0") == "1",
+    }
+
+    circuit_breakers = [
+        {"id": "daily_loss", "label": f"DAILY LOSS {float(settings.get('pause_at_daily_loss', 0.01))*100:g}%", "active": meta.get("breaker_daily_loss", "0") == "1"},
+        {"id": "rejects", "label": "3X REJECTS", "active": any(int(meta.get(f"consec_rejects_{l}", "0") or 0) >= 3 for l in ("perp", "spot", "meme"))},
+        {"id": "stop_armed", "label": "STOP GUARD", "active": any_unarmed_stop},
+        {"id": "dup_order", "label": "DUP ORDER", "active": meta.get("breaker_duplicate_order", "0") == "1"},
+        {"id": "bal_reconcile", "label": "BAL RECONCILE", "active": float(meta.get("breaker_balance_mismatch", "0") or 0) > 1.0},
+        {"id": "clock_drift", "label": "CLOCK >2S", "active": meta.get("breaker_clock_drift", "0") == "1"},
+        {"id": "heartbeat", "label": "HB LOST 3X", "active": meta.get("breaker_heartbeat_lost", "0") == "1"},
+        {"id": "solana_rpc", "label": "SOLANA RPC", "active": meta.get("lane_paused_meme_rpc", "0") == "1"},
+    ]
+
+    return {
+        "ts": now,
+        "mode": mode,
+        "meme_ab_test": _meme_ab_summary(),
+        "smart_wallets_stats": _smart_wallets_stats(),
+        "copy_signals": _copy_signals_state(limit=12),
+        "macro_regime": (lambda raw, mcfg: {
+            **(json.loads(raw) if raw else {"regime": "NEUTRAL", "btc_close": None, "sma20": None, "updated_at": 0.0}),
+            "enabled": bool(mcfg.get("enabled", True)),
+            "risk_off_long_mult": float(mcfg.get("risk_off_long_mult", 0.5)),
+            "risk_off_meme_mult": float(mcfg.get("risk_off_meme_mult", 0.5)),
+            "risk_off_short_mult": float(mcfg.get("risk_off_short_mult", 1.0)),
+        })(meta.get("macro_regime_json", ""), settings.get("macro_regime") or {}),
+        "velocity_tracker": {
+            "tracked_pools": int(meta.get("velocity_tracked_pools", "0") or 0),
+            "ready_pools": int(meta.get("velocity_ready_pools", "0") or 0),
+            "last_sample_ts": float(meta.get("velocity_last_sample_ts", "0") or 0.0),
+            "meme_1m_breakout_pct": float(settings.get("scout", {}).get("meme_1m_breakout_pct", 1.5)),
+            "meme_max_5m_chase_pct": float(settings.get("scout", {}).get("meme_max_5m_chase_pct", 25.0)),
+            "meme_breakout_5m_min_pct": float(settings.get("scout", {}).get("meme_breakout_5m_min_pct", 1.5)),
+        },
+        "daemon_status": meta.get("daemon_status", "UNKNOWN"),
+        "scan_cycles_completed": int(meta.get("scan_cycles_completed", "0") or 0),
+        "last_scan_ts": float(meta.get("last_scan_ts", "0") or 0.0),
+        "signals_logged": sig_count,
+        "events_logged": evt_count,
+        "equity": equity,
+        "realized_equity": round(realized_equity, 4),
+        "start_equity": start_equity,
+        "daily_pnl": daily_pnl,
+        "realized_daily_pnl": round(realized_daily_pnl, 4),
+        "unrealized_pnl": round(total_unrealized_pnl, 4),
+        "daily_pnl_pct": daily_pnl_pct,
+        "open_risk_pct": round(total_open_risk_pct * 100.0, 4),
+        "total_open_risk_cap_pct": round(float(settings.get("total_open_risk_cap", 0.0075)) * 100.0, 4),
+        "peak_open_risk_pct": round(float(meta.get("peak_open_risk_pct", "0.0") or 0.0), 4),
+        "open_positions_max": int(settings.get("open_positions_max", 3)),
+        "by_lane": {
+            ln: {
+                "open_positions": sum(1 for r in pos_rows if str(r["lane"] or "") == ln),
+                "pending_tickets": sum(1 for r in pend_rows if str(r["lane"] or "") == ln),
+                "max_positions": int((settings.get("open_positions_max_by_lane") or {}).get(ln, settings.get("open_positions_max", 8))),
+                "open_risk_pct": round(
+                    (
+                        sum(float(r["risk_pct"] or 0.0) for r in pos_rows if str(r["lane"] or "") == ln)
+                        + sum(float(r["risk_pct"] or 0.0) for r in pend_rows if str(r["lane"] or "") == ln)
+                    ) * 100.0,
+                    4,
+                ),
+                "risk_cap_pct": round(
+                    float((settings.get("open_risk_cap_by_lane") or {}).get(ln, settings.get("total_open_risk_cap", 0.02))) * 100.0,
+                    2,
+                ),
+            }
+            for ln in ("perp", "meme")
+        },
+        "clock_drift_s": round(float(meta.get("last_clock_drift_s", "0.0") or 0.0), 3),
+        "kill_switch": kill_switch,
+        "lanes_paused": lanes_paused,
+        "hl_feed_ok": mids_info["ok"],
+        "hl_feed_age_s": round(max(0.0, now - mids_info["updated_at"]), 1) if mids_info["updated_at"] else -1.0,
+        "positions": positions,
+        "open_positions": positions,
+        "total_applied_leverage": total_applied_leverage,
+        "monitor_telemetry": monitor_telemetry,
+        "promotion_check": promotion_check,
+        "closed_trades_count": len(closed_rows),
+        "agents": agents,
+        "recent_signals": recent_signals,
+        "block_reasons": block_reasons,
+        "equity_curve": equity_curve,
+        "meme_tripwires": {
+            "total_scans": meme_total,
+            "unique_mints": meme_unique,
+            "last_scan_ts": meme_last_ts,
+            "rug_blocks": meme_rug_blocks,
+            "liq_blocks": meme_liq_blocks,
+            "breakout_blocks": meme_brk_blocks,
+            "passed": meme_pass,
+            "helius_rpc_status": "DEGRADED" if meta.get("lane_paused_meme_rpc", "0") == "1" else "ONLINE",
+            "tripwire_hits": tripwire_counts,
+            "thresholds": settings.get("meme_tripwires", {}),
+        },
+        "circuit_breakers": circuit_breakers,
+        "recent_events": [dict(e) for e in evt_rows],
+    }
+
+
+class DeskHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        # Keep logs quiet for high-frequency /api/state polling
+        if args and "/api/state" in str(args[0]):
+            return
+        super().log_message(format, *args)
+
+    def _send_json(self, payload: dict, status: int = 200) -> None:
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _read_json_body(self) -> Dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(min(length, 65536))
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def do_HEAD(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", "/index.html") and STATIC_INDEX.exists():
+            size = STATIC_INDEX.stat().st_size
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
+            if STATIC_INDEX.exists():
+                html = STATIC_INDEX.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+            else:
+                self._send_json({"error": "static/index.html not built yet"}, 404)
+            return
+
+        if parsed.path == "/api/state":
+            try:
+                self._send_json(build_live_state(), 200)
+            except Exception as exc:
+                self._send_json({"error": "state_error", "detail": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/status":
+            db = DeskDB()
+            settings = load_settings()
+            gov = RiskGovernor(db, settings)
+            rep = ReporterAgent(db, gov, settings)
+            with db.connect() as conn:
+                hbs = [dict(r) for r in conn.execute("SELECT agent, ts, status, detail FROM heartbeats").fetchall()]
+                sig_cnt = conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+                evt_cnt = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+                open_pos = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT id, symbol, lane, entry_price, stop_price, target_price, qty, bars_held, status, peak_price, trailing_active, partial_taken FROM positions WHERE status='OPEN'"
+                    ).fetchall()
+                ]
+            snapshot = json.loads(SNAPSHOT_FILE.read_text(encoding="utf-8")) if SNAPSHOT_FILE.exists() else {}
+            self._send_json({
+                "daemon_status": db.get_meta("daemon_status", "UNKNOWN"),
+                "scan_cycles_completed": int(db.get_meta("scan_cycles_completed", "0") or 0),
+                "last_scan_ts": int(db.get_meta("last_scan_ts", "0") or 0),
+                "signals_logged": sig_cnt,
+                "events_logged": evt_cnt,
+                "open_positions_detail": open_pos,
+                "heartbeats": hbs,
+                "governor": gov.status_snapshot(),
+                "exit_reasons": rep.exit_reason_breakdown(),
+                "meme_tripwires": settings.get("meme_tripwires", {}),
+                "step15_checklist": rep.step15_checklist(),
+                "snapshot": snapshot,
+            })
+            return
+
+        self._send_json({"error": "not_found"}, 404)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        db = DeskDB()
+        settings = load_settings()
+        gov = RiskGovernor(db, settings)
+
+        if parsed.path == "/api/action":
+            body = self._read_json_body()
+            action = str(body.get("action", "")).strip().lower()
+            if action == "pause_all":
+                for lane in ("perp", "spot", "meme"):
+                    db.set_meta(f"lane_paused_{lane}", "1")
+                db.log_event("hud", "LANES_PAUSED", "All lanes paused via HUD (stops preserved)", level="WARN")
+                self._send_json({"ok": True, "action": action, "lanes_paused": {"perp": True, "spot": True, "meme": True}})
+                return
+            if action == "resume_all":
+                if gov.is_killed():
+                    self._send_json({"ok": False, "error": "Cannot resume while KILL SWITCH is active"}, 409)
+                    return
+                for lane in ("perp", "spot", "meme"):
+                    db.set_meta(f"lane_paused_{lane}", "0")
+                db.log_event("hud", "LANES_RESUMED", "All lanes resumed via HUD", level="INFO")
+                self._send_json({"ok": True, "action": action, "lanes_paused": {"perp": False, "spot": False, "meme": False}})
+                return
+            if action == "kill":
+                res = gov.engage_kill("hud_kill_button")
+                self._send_json({"ok": True, "action": action, **res})
+                return
+            if action == "clear_kill":
+                gov.clear_kill()
+                self._send_json({"ok": True, "action": action, "killed": False})
+                return
+            self._send_json({"ok": False, "error": f"unknown_action:{action}"}, 400)
+            return
+
+        if parsed.path == "/api/kill":
+            res = gov.engage_kill("dashboard_kill_button")
+            self._send_json({"ok": True, **res})
+            return
+        if parsed.path == "/api/clear-kill":
+            gov.clear_kill()
+            self._send_json({"ok": True, "killed": False})
+            return
+        if parsed.path == "/api/flatten":
+            mon = MonitorAgent(db, gov, settings)
+            closed = mon.flatten_all()
+            self._send_json({"ok": True, "closed_count": len(closed), "closed": closed})
+            return
+        self._send_json({"error": "not_found"}, 404)
+
+
+def run_server() -> None:
+    _refresh_hl_mids_once()
+    t = threading.Thread(target=_mids_poller_loop, name="hl-mids-poller", daemon=True)
+    t.start()
+    httpd = ThreadingHTTPServer((HOST, PORT), DeskHandler)
+    print(f"Grokson Desk HUD server listening on http://{HOST}:{PORT}", flush=True)
+    httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    run_server()

@@ -1,0 +1,322 @@
+"""SQLite ledger and zero-dependency YAML loader for the 8-agent trading desk."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+DESK_ROOT = Path(__file__).resolve().parent
+DATA_DIR = DESK_ROOT / "data"
+RAW_DIR = DATA_DIR / "raw"
+DEFAULT_DB_PATH = DATA_DIR / "desk.db"
+SETTINGS_PATH = DESK_ROOT / "settings.yaml"
+KILL_FILE = DESK_ROOT / "KILL"
+
+
+def _parse_scalar(val: str) -> Any:
+    v = val.strip()
+    if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
+        return v[1:-1]
+    low = v.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if low in ("null", "none", "~", ""):
+        return None
+    try:
+        if "." in v or "e" in low:
+            return float(v)
+        return int(v)
+    except ValueError:
+        return v
+
+
+_ENV_SETTING_OVERRIDES = {
+    "hl_address": "HL_WALLET_ADDRESS",
+    "solana_hot_wallet_address": "SOLANA_HOT_WALLET_ADDRESS",
+}
+
+
+def _env_value(name: str) -> str:
+    """Read a value from os.environ, falling back to DESK_ROOT/.env (never logged)."""
+    v = os.environ.get(name, "").strip()
+    if v:
+        return v
+    env_file = DESK_ROOT / ".env"
+    try:
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith(name + "="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def _apply_env_overrides(root: Dict[str, Any]) -> None:
+    """Public wallet addresses live in env vars, not in the tracked settings.yaml."""
+    for key, env_name in _ENV_SETTING_OVERRIDES.items():
+        v = _env_value(env_name)
+        if v:
+            root[key] = v
+        elif root.get(key) is None:
+            root[key] = ""
+
+
+def load_settings(path: Path = SETTINGS_PATH) -> Dict[str, Any]:
+    """Minimal, deterministic YAML loader supporting nested mappings & inline scalars."""
+    text = Path(path).read_text(encoding="utf-8")
+    root: Dict[str, Any] = {}
+    stack: List[tuple[int, Dict[str, Any]]] = [(-1, root)]
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        stripped = line.strip()
+        if ":" not in stripped:
+            continue
+        key, rest = stripped.split(":", 1)
+        key = key.strip()
+        rest = rest.strip()
+        while len(stack) > 1 and indent <= stack[-1][0]:
+            stack.pop()
+        parent = stack[-1][1]
+        if rest == "":
+            child: Dict[str, Any] = {}
+            parent[key] = child
+            stack.append((indent, child))
+        else:
+            parent[key] = _parse_scalar(rest)
+    _apply_env_overrides(root)
+    return root
+
+
+SCHEMA_SQL = """
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    lane TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    mint TEXT,
+    bar_ts INTEGER NOT NULL,
+    close_price REAL NOT NULL,
+    breakout_high REAL NOT NULL,
+    rel_vol REAL NOT NULL,
+    spread_bp REAL NOT NULL,
+    depth_ratio REAL NOT NULL,
+    rank_score REAL NOT NULL,
+    status TEXT NOT NULL,
+    first_fail TEXT,
+    payload_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tickets (
+    id TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    lane TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    group_name TEXT NOT NULL,
+    side TEXT NOT NULL,
+    trigger_price REAL NOT NULL,
+    worst_entry REAL NOT NULL,
+    stop_price REAL NOT NULL,
+    target_price REAL NOT NULL,
+    r_unit REAL NOT NULL,
+    qty REAL NOT NULL,
+    notional_usd REAL NOT NULL,
+    risk_usd REAL NOT NULL,
+    risk_pct REAL NOT NULL,
+    cost_bp REAL NOT NULL,
+    rule_hash TEXT NOT NULL,
+    expiry_bar_ts INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    decision_reason TEXT,
+    payload_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cloid TEXT NOT NULL UNIQUE,
+    ticket_id TEXT NOT NULL,
+    ts REAL NOT NULL,
+    venue TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    order_type TEXT NOT NULL,
+    reduce_only INTEGER NOT NULL DEFAULT 0,
+    limit_price REAL NOT NULL,
+    qty REAL NOT NULL,
+    filled_qty REAL NOT NULL DEFAULT 0.0,
+    avg_fill_price REAL,
+    status TEXT NOT NULL,
+    venue_order_id TEXT,
+    error TEXT,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    cloid TEXT NOT NULL,
+    ticket_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    qty REAL NOT NULL,
+    price REAL NOT NULL,
+    fee_usd REAL NOT NULL DEFAULT 0.0,
+    slippage_bp REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS positions (
+    id TEXT PRIMARY KEY,
+    ticket_id TEXT NOT NULL,
+    opened_at REAL NOT NULL,
+    closed_at REAL,
+    lane TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    group_name TEXT NOT NULL,
+    side TEXT NOT NULL,
+    entry_price REAL NOT NULL,
+    stop_price REAL NOT NULL,
+    target_price REAL NOT NULL,
+    r_unit REAL NOT NULL,
+    qty REAL NOT NULL,
+    notional_usd REAL NOT NULL,
+    risk_usd REAL NOT NULL,
+    risk_pct REAL NOT NULL,
+    bars_held INTEGER NOT NULL DEFAULT 0,
+    max_bars INTEGER NOT NULL DEFAULT 12,
+    stop_cloid TEXT,
+    rule_hash TEXT NOT NULL,
+    status TEXT NOT NULL,
+    exit_reason TEXT,
+    exit_price REAL,
+    gross_pnl_usd REAL NOT NULL DEFAULT 0.0,
+    fees_usd REAL NOT NULL DEFAULT 0.0,
+    funding_usd REAL NOT NULL DEFAULT 0.0,
+    slippage_usd REAL NOT NULL DEFAULT 0.0,
+    net_pnl_usd REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    agent TEXT NOT NULL,
+    level TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    symbol TEXT,
+    message TEXT NOT NULL,
+    payload_json TEXT
+);
+
+CREATE TABLE IF NOT EXISTS costs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    lane TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    size_usd REAL NOT NULL,
+    ask_vwap REAL,
+    bid_vwap REAL,
+    spread_bp REAL NOT NULL,
+    book_impact_bp REAL NOT NULL,
+    fees_bp REAL NOT NULL,
+    funding_bp REAL NOT NULL DEFAULT 0.0,
+    total_cycle_bp REAL NOT NULL,
+    passed INTEGER NOT NULL,
+    reason TEXT
+);
+
+CREATE TABLE IF NOT EXISTS heartbeats (
+    agent TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT
+);
+"""
+
+
+class DeskDB:
+    def __init__(self, db_path: Path | str = DEFAULT_DB_PATH):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.init_schema()
+
+    def connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout=15000")
+        except Exception:
+            pass
+        return conn
+
+    def init_schema(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(SCHEMA_SQL)
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(positions)").fetchall()}
+            if "wallet_snap_json" not in cols:
+                conn.execute("ALTER TABLE positions ADD COLUMN wallet_snap_json TEXT")
+            for col, ddl in (("initial_stop_price", "REAL"), ("peak_price", "REAL"),
+                             ("trailing_active", "INTEGER NOT NULL DEFAULT 0"),
+                             ("partial_taken", "INTEGER NOT NULL DEFAULT 0")):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE positions ADD COLUMN {col} {ddl}")
+
+    def get_meta(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            return row["value"] if row else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO meta(key, value, updated_at) VALUES(?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (key, str(value), time.time()),
+            )
+
+    def log_event(
+        self,
+        agent: str,
+        event_type: str,
+        message: str,
+        level: str = "INFO",
+        symbol: Optional[str] = None,
+        payload: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO events(ts, agent, level, event_type, symbol, message, payload_json) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?)",
+                (
+                    time.time(),
+                    agent,
+                    level,
+                    event_type,
+                    symbol,
+                    message,
+                    json.dumps(payload) if payload is not None else None,
+                ),
+            )
+
+    def heartbeat(self, agent: str, status: str = "OK", detail: str = "") -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO heartbeats(agent, ts, status, detail) VALUES(?, ?, ?, ?) "
+                "ON CONFLICT(agent) DO UPDATE SET ts=excluded.ts, status=excluded.status, detail=excluded.detail",
+                (agent, time.time(), status, detail),
+            )

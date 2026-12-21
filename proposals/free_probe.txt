@@ -1,0 +1,67 @@
+free-adapter probe 2026-11-02 20:25:16 CET (6 mints, 48s, no xAI, read-only)
+- USDC  EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v  USDC
+    rugcheck    ok
+    dexscreener ok
+    rpc         ok
+    jupiter     ok
+    door        REJECTED: mint_open
+- BONK  DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263  Bonk
+    rugcheck    ok
+    dexscreener ok
+    rpc         ok
+    jupiter     ok
+    door        REJECTED: lp_unlocked
+- JUP   JUPyiwrYJFskUPiHa7hkeR8VUtAeFxJrJWUlwrtaZmu  
+    rugcheck    source_down: rugcheck: HTTP 400: {"error":"decode: base58: invalid base58 character"}
+    dexscreener ok
+    rpc         source_down: rpc: unusable response not a base58 address
+    jupiter     HTTP 400: {"error":"Query parameter outputMint cannot be parsed: Invalid"}
+    door        REJECTED (fail closed): no usable rugcheck, rpc data
+- new   92jz5dgWVfN5y1fmev5xu1D3fPmD4td6pzQ3muBpump  PEPPER
+    rugcheck    ok
+    dexscreener ok
+    rpc         ok
+    jupiter     ok
+    door        REJECTED: no_pool
+- new   DBPTU2oKLDHXQjAEJ3rZi8bUGmt2uxUbipgg6xmXoMqr  CAPY
+    rugcheck    ok
+    dexscreener ok
+    rpc         ok
+    jupiter     ok
+    door        REJECTED: no_pool
+- new   5DnWmSL9t3YqK5MeYq8ozJpna46VcdePWzHvyN8avg2g  CAPY
+    rugcheck    ok
+    dexscreener ok
+    rpc         ok
+    jupiter     ok
+    door        REJECTED: dev_balance_unknown
+provider health after the probe (provider scope; a token-scope refusal is NOT an outage):
+    rpc         HEALTHY
+    rugcheck    HEALTHY
+    dexscreener HEALTHY
+    jupiter     HEALTHY
+
+free-adapter probe 2026-11-02 20:26:26 CET (1 mints, 10s, no xAI, read-only)
+- JUP   JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN  JUP
+    rugcheck    ok
+    dexscreener ok
+    rpc         ok
+    jupiter     ok
+    door        REJECTED: lp_unlocked
+provider health after the probe (provider scope; a token-scope refusal is NOT an outage):
+    rpc         HEALTHY
+    rugcheck    HEALTHY
+    dexscreener HEALTHY
+    jupiter     HEALTHY
+
+notes (written by hand after the run):
+- the first run used a mistyped JUP mint (contains 'l', not base58). rugcheck/jupiter answered HTTP 400 "invalid base58" and
+  rpc rejected it; those 3 rows in source_checks (context probe_free) are an operator error, not provider failures.
+  probe_free.py now refuses a non-base58 mint before any request (same check as enter.check), and JUP was re-probed with
+  the official mint (jup.ag docs) above.
+- BONK and JUP returned rugcheck 200 in this run, though both got HTTP 400 "unable to generate report" earlier today.
+  the refusal is intermittent per token and its cause is unknown; it stays token scope (candidate rejected, provider healthy).
+- 'dev_balance_unknown' for the third new token is a probe artifact: the probe does not fetch the creator balance
+  (enter.check does), and door() fails closed on an unknown balance.
+- every sampled mint was rejected by the door (mint_open, lp_unlocked, no_pool, ...). nothing was entered, and no xAI
+  call was made: the probe never calls book.guard, ask or the entry path.

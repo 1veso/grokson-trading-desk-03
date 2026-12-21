@@ -1,0 +1,56 @@
+DEV WATCH end-to-end demo (tests/test_demo.py, mocked sources, isolated temp DB, no network, no xAI) generated 2026-11-02 20:27 CET
+
+isolated ledger: e2e.db in a temp dir (real desk.db untouched); PAPER=True
+funding gate: FUNDED (temp file); measured trial active: True; entry_gate -> None
+1. scheduled scan job (trigger=routine, routine_id=dev-watch-scan): 1 leads, 0 dropped by rule, 1 checked
+   scan output: E2E: BUY at grok: three independent callers posting the CA |   PAPER BUY $25.01 -> 24.6262 tokens (fresh Jupiter quote, 100bps delay haircut), position #1, pool E2EPairAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+2. shared entry path: door passed, wallet snapshot taken, research BUY conf 0.9; paper entry #1 opened with no human confirmation: qty 24626250 raw, cost $25.01, dev rule armed=1
+   armed exit rules: dev_balance_drop, holder_balance_drop, holders_emptied, liq_value_drop, pinned_pool_missing, stop, take_profit, time_stop
+3. two flat watcher ticks: mark True, exit requests 0
+4. price x2.0 -> take_profit partial fill: qty 12313125 raw, proceeds $24.25, pnl $+11.74
+5. peak x2.4 then x1.6 -> trailing_stop final exit: qty 12313125 raw, proceeds $19.40, pnl $+6.89
+6. accounting: 3 trades (open, partial, close); realized pnl $+18.63 = proceeds $43.64 - cost $25.01; assumptions jupiter_quote_v1+delay_haircut+network_fee
+note: xAI is mocked at grok.ask's callers, so no grok_calls rows exist and the report shows 0 xAI calls / $0 known cost.
+7. report:
+   DEV WATCH report 2026-11-02 (Europe/Berlin day), generated 2026-11-02 20:27:45 CET; mode PAPER
+   measured 7-day PAPER trial: day 1 of 7; start 2026-11-02 19:27:45 CET, end 2026-11-09 19:27:45 CET
+   xAI: paid research and model compatibility AWAITING VERIFICATION (approved budget $30.0/day in config.py; scan/pulse routines are declared but their paid calls are gated: funding gate open)
+   monitoring: healthy
+   xAI budget: $30.0/day; committed today $0.00 = known billed $0.00 + reserved for 0 executing $0.00 + unresolved (no reported cost, counted at reserve) 0 calls $0.00
+   == today ==
+   BUY recommendations 1; positions opened 1; exit fills 2 (paper mode)
+   realized pnl $+18.63; execution cost vs mark $1.07 over 3 fills (0 fills without a fresh mark)
+     2026-11-02 20:27:45 CET E2E partial $24.25 pnl $+11.74 (take_profit, jupiter_quote_v1+delay_haircut+network_fee)
+     2026-11-02 20:27:45 CET E2E close $19.40 pnl $+6.89 (trailing_stop, jupiter_quote_v1+delay_haircut+network_fee)
+   X research: 0 xAI calls {}; known cost $0.0000; 0 calls with UNKNOWN cost (not counted as $0)
+   rejections 0 by class {}; top reasons []
+   exit requests by signal {'take_profit': 1, 'trailing_stop': 1}
+   post-exit +60 min observations (pinned pool price; NOT proven savings, price after we left says nothing about what holding would have done to an actual fill):
+     So1E2EMi pending 
+     So1E2EMi pending 
+   == measured 7-day trial to date (since activation 2026-11-02 19:27:45 CET) ==
+   BUY recommendations 1; positions opened 1; exit fills 2 (paper mode)
+   realized pnl $+18.63; execution cost vs mark $1.07 over 3 fills (0 fills without a fresh mark)
+     2026-11-02 20:27:45 CET E2E partial $24.25 pnl $+11.74 (take_profit, jupiter_quote_v1+delay_haircut+network_fee)
+     2026-11-02 20:27:45 CET E2E close $19.40 pnl $+6.89 (trailing_stop, jupiter_quote_v1+delay_haircut+network_fee)
+   X research: 0 xAI calls {}; known cost $0.0000; 0 calls with UNKNOWN cost (not counted as $0)
+   rejections 0 by class {}; top reasons []
+   exit requests by signal {'take_profit': 1, 'trailing_stop': 1}
+   post-exit +60 min observations (pinned pool price; NOT proven savings, price after we left says nothing about what holding would have done to an actual fill):
+     So1E2EMi pending 
+     So1E2EMi pending 
+   == all history (since first record 2026-11-02 20:27:45 CET) ==
+   BUY recommendations 1; positions opened 1; exit fills 2 (paper mode)
+   realized pnl $+18.63; execution cost vs mark $1.07 over 3 fills (0 fills without a fresh mark)
+     2026-11-02 20:27:45 CET E2E partial $24.25 pnl $+11.74 (take_profit, jupiter_quote_v1+delay_haircut+network_fee)
+     2026-11-02 20:27:45 CET E2E close $19.40 pnl $+6.89 (trailing_stop, jupiter_quote_v1+delay_haircut+network_fee)
+   X research: 0 xAI calls {}; known cost $0.0000; 0 calls with UNKNOWN cost (not counted as $0)
+   rejections 0 by class {}; top reasons []
+   exit requests by signal {'take_profit': 1, 'trailing_stop': 1}
+   post-exit +60 min observations (pinned pool price; NOT proven savings, price after we left says nothing about what holding would have done to an actual fill):
+     So1E2EMi pending 
+     So1E2EMi pending 
+   == holdings now ==
+   unrealized $+0.00 on priced holdings; stale/unpriced: none
+   unresolved exit requests: 0
+   no ROI or profitability figure is reported: sample too small and paper fills are modelled, not executed.

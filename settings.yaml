@@ -1,0 +1,143 @@
+# Grokson 8-Agent Autonomous Trading Desk — settings.yaml
+# Single source of truth for all rules, caps, and thresholds.
+# Week 1 is strictly PAPER mode. Never move to LIVE without STEP 15 passing and explicit user approval.
+
+mode: PAPER
+hl_address: ""  # set HL_WALLET_ADDRESS in .env
+paper_equity: 10000.0
+
+risk_per_trade:
+  liquid: 0.0150
+  meme: 0.0150
+
+size_caps:
+  liquid: 15000
+  meme: 2000
+
+open_positions_max: 16
+open_positions_max_by_lane:
+  perp: 8
+  meme: 8
+max_same_side_perps: 0
+total_open_risk_cap: 0.2400
+open_risk_cap_by_lane:
+  perp: 0.1200
+  meme: 0.1200
+
+correlated_groups:
+  SOLANA: 0.0450
+  SOLANA_MEME: 0.1200
+  ETH_CHAIN: 0.0450
+  HYPE: 0.0300
+
+pause_at_daily_loss: 0.06
+perp_leverage: 20
+
+exits:
+  target_r: 2.0
+  time_bars: 12
+
+scout:
+  refresh: "5m"
+  preceding_bars: 20
+  rel_vol_min: 2.0
+  perp_min_breakout_bp: 10.0
+  perp_min_close_strength: 0.70
+  perp_min_body_ratio: 0.45
+  reject_late_breakouts: true
+  meme_min_buy_ratio: 0.58
+  spot_perp_vol_24h_min: 5000000
+  max_spread_bp: 12
+  meme_liq_min: 40000
+  meme_pool_age_min: 60
+  max_quote_age_s: 10
+
+  meme_breakout_5m_min_pct: 1.5
+  meme_1m_breakout_pct: 1.5
+  meme_max_5m_chase_pct: 25.0
+  meme_vol_1h_min: 10000
+  perp_htf_trend_filter: true
+  perp_universe_size: 18
+  perp_min_24h_vol_usd: 20000000
+  perp_max_adverse_funding_bp: 1.5
+  perp_atr_stop_mult: 1.5
+  perp_stop_min_pct: 0.006
+  perp_stop_max_pct: 0.020
+cost_gate:
+  max_quote_age_s: 10
+  liquid_full_cycle_bp: 25
+  meme_full_cycle_bp: 100
+  meme_exit_impact_pct: 1.0
+  max_cost_share_of_reward: 0.20
+
+reentry_cooldown_min: 60
+meme_no_rebuy_after_exit_hours: 24
+
+meme_tripwires:
+  dev_arm_pct: 0.5
+  dev_sell_pct: 15.0
+  holders_peel_pct: 20.0
+  holders_gone: 2
+  liq_drop_pct: 30.0
+  max_top10_pct: 50.0
+  max_top1_pct: 10.0
+  max_dev_pct: 5.0
+  min_lp_locked_pct: 50.0
+  max_insiders: 1
+  max_insider_supply_pct: 15.0
+
+meme_confluence:
+  enabled: true
+  window_min: 15
+  min_distinct_buyers: 2
+  require_qualified_smart_wallet: false
+  smart_boost_mult: 1.5
+  min_trades_to_qualify: 20
+  min_win_rate: 0.55
+  max_single_token_profit_share: 0.50
+  max_tx_per_day: 250
+
+meme_exit:
+  partial_take_r: 2.0
+  partial_take_pct: 40.0
+  trail_activation_r: 1.5
+  trail_pct: 12.0
+  tight_trail_r: 4.0
+  tight_trail_pct: 10.0
+  disable_time_exit_when_trailing: true
+  ab_shadow_c_enabled: true
+  ab_shadow_c_trail_pct: 15.0
+  ab_shadow_c_tight_trail_pct: 10.0
+
+macro_regime:
+  enabled: true
+  btc_sma_days: 20
+  risk_off_long_mult: 0.5
+  risk_off_meme_mult: 0.5
+  risk_off_short_mult: 1.0
+
+perp_exit:
+  breakeven_r: 1.0
+  partial_r: 2.0
+  partial_fraction: 0.5
+  runner_trail_r: 1.0
+  perp_stop_slippage_bp: 4.0
+
+hl_taker_fee_bp: 4.5
+
+hl_maker_fee_bp: 1.5
+
+solana_hot_wallet_address: ""  # set SOLANA_HOT_WALLET_ADDRESS in .env
+
+copy_signals:
+  enabled: true
+  poll_interval_s: 60
+  window_s: 900
+  min_wallets_standalone: 2
+  allow_single_wallet_with_breakout: true
+  max_tx_per_day: 250
+  kolscan_refresh_hours: 24
+  max_wallets_per_poll: 15
+  rank_boost_single: 1.25
+  rank_boost_multi: 1.60
+  min_buy_sol: 0.25

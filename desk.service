@@ -1,0 +1,18 @@
+[Unit]
+Description=Grokson 8-Agent Autonomous Trading Desk (PAPER mode)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/workspace/desk
+EnvironmentFile=/workspace/desk/.env
+ExecStart=/usr/bin/python3 /workspace/desk/run.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/workspace/desk/data /workspace/desk/logs /workspace/desk/KILL
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+--- a/config.py	2026-11-02 18:53:46.010149293 +0100
++++ b/config.py	2026-11-02 18:53:46.010149293 +0100
+@@ -116,3 +116,7 @@
+ ALLOWED_QUOTE_TOKENS = ["So11111111111111111111111111111111111111112",   # WSOL
+                         "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",  # USDC
+                         "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"]  # USDT
++# article scanner rule checked in code against returned evidence (only tightens; unknown account age never counts)
++SCAN_MIN_DISTINCT_ACCOUNTS = 3  # article: 3 or more DIFFERENT accounts posted the contract address
++SCAN_MIN_AGED_ACCOUNTS = 2  # article: at least 2 of those accounts older than 6 months
++SCAN_AGED_ACCOUNT_DAYS = 183  # "older than 6 months"

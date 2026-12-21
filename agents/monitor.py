@@ -1,0 +1,548 @@
+"""Agent 7 — Monitor: 5m exits, 5s meme quote polling, UNPRICED partial exit handling, 3-miss watchdog, midnight & live venue reconcile, flatten."""
+from __future__ import annotations
+
+import json
+import time
+from typing import Any, Dict, List, Optional
+
+from db import DeskDB, load_settings
+from feeds import hl_clearinghouse_state, solana_sol_balance, solana_usdc_balance
+from governor import RiskGovernor
+import ab_shadow
+import smart_wallets
+from feeds import jupiter_sell_price
+
+
+class MonitorAgent:
+    def __init__(self, db: DeskDB, governor: RiskGovernor, settings: Optional[Dict[str, Any]] = None):
+        self.db = db
+        self.governor = governor
+        self.settings = settings or load_settings()
+        self.active_positions: Dict[str, Dict[str, Any]] = {}
+        self.missed_beats: Dict[str, int] = {}
+        self._meme_partial_evt: Optional[Dict[str, Any]] = None
+        self._jupiter_sell_quote_fn = jupiter_sell_price
+        with self.db.connect() as conn:
+            ab_shadow.ensure_schema(conn)
+        self.rebuild_state()
+
+    def rebuild_state(self) -> Dict[str, Dict[str, Any]]:
+        self.active_positions = {}
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT * FROM positions WHERE status IN ('OPEN', 'UNPRICED')").fetchall()
+            for r in rows:
+                stop_row = conn.execute("SELECT * FROM orders WHERE cloid = ?", (r["stop_cloid"],)).fetchone()
+                pos = dict(r)
+                pos["stop_order_status"] = stop_row["status"] if stop_row else "MISSING"
+                self._init_trail_state(conn, pos)
+                self.active_positions[r["id"]] = pos
+                if pos.get("lane") == "meme" and self._ab_enabled():
+                    ab_shadow.open_rows_for_position(conn, pos, self._mint_of(pos))
+        self.db.log_event("monitor", "STATE_REBUILT", f"Rebuilt {len(self.active_positions)} open positions with stops intact")
+        self.db.heartbeat("monitor", "OK", f"Tracking {len(self.active_positions)} open positions")
+        return self.active_positions
+
+    def check_bar(self, symbol: str, bar: Dict[str, Any], funding_rate_hourly: float = 0.0) -> List[Dict[str, Any]]:
+        closed_events: List[Dict[str, Any]] = []
+        for pos_id, pos in list(self.active_positions.items()):
+            if pos["symbol"] != symbol:
+                continue
+            bars_held = int(pos["bars_held"]) + 1
+            _adv_fund = (-funding_rate_hourly if str(pos.get("side") or "LONG").upper() == "SHORT" else funding_rate_hourly)
+            if pos["lane"] == "perp" and _adv_fund > 0:
+                slice_fund = round(float(pos["notional_usd"]) * (_adv_fund / 12.0), 4)
+                pos["funding_usd"] = round(float(pos.get("funding_usd", 0.0)) + slice_fund, 4)
+
+            exit_reason: Optional[str] = None
+            exit_px: Optional[float] = None
+            if pos["lane"] == "meme":
+                self.ab_tick(pos_id, float(bar["h"]), float(bar["l"]), float(bar.get("c", bar["l"])), bar=True)
+                self._meme_partial_evt = None
+                exit_reason, exit_px = self._meme_step(pos, float(bar["h"]), float(bar["l"]))
+                if self._meme_partial_evt:
+                    closed_events.append(self._meme_partial_evt)
+                    self._meme_partial_evt = None
+                if not exit_reason and bars_held >= int(pos["max_bars"]):
+                    if not (int(pos.get("trailing_active") or 0) and self._meme_cfg()["disable_time_exit_when_trailing"]):
+                        exit_reason, exit_px = "TIME_12", float(bar["c"])
+            else:
+                exit_reason, exit_px, partial_evt = self._perp_step(pos, float(bar["h"]), float(bar["l"]))
+                if partial_evt:
+                    closed_events.append(partial_evt)
+                if not exit_reason and bars_held >= int(pos["max_bars"]) and not int(pos.get("trailing_active") or 0):
+                    exit_reason, exit_px = "TIME_12", float(bar["c"])
+
+            if exit_reason and exit_px is not None:
+                evt = self._close_position(pos, exit_px, exit_reason, bars_held)
+                closed_events.append(evt)
+                self.active_positions.pop(pos_id, None)
+            else:
+                pos["bars_held"] = bars_held
+                with self.db.connect() as conn:
+                    conn.execute("UPDATE positions SET bars_held=?, funding_usd=? WHERE id=?", (bars_held, float(pos.get("funding_usd", 0.0)), pos_id))
+                    if pos["lane"] == "meme":
+                        conn.execute("UPDATE ab_shadow_trades SET bars_held=? WHERE variant='A' AND source_position_id=? AND status='OPEN'", (bars_held, pos_id))
+        return closed_events
+
+    def check_meme_price(self, pos_id: str, px: float) -> Optional[Dict[str, Any]]:
+        """Live 20s price check for an open meme position (no bar increment).
+        Returns the close event, or the PARTIAL_2R event (evt["partial"]=True); a close that follows a partial
+        on the same tick carries it as evt["partial_evt"]."""
+        pos = self.active_positions.get(pos_id)
+        if not pos or px <= 0:
+            return None
+        self.ab_tick(pos_id, px, px, px, bar=False)
+        self._meme_partial_evt = None
+        reason, exit_px = self._meme_step(pos, px, px)
+        partial, self._meme_partial_evt = self._meme_partial_evt, None
+        if not reason:
+            return partial
+        evt = self._close_position(pos, exit_px, reason, int(pos["bars_held"]))
+        self.active_positions.pop(pos_id, None)
+        if partial:
+            evt["partial_evt"] = partial
+        return evt
+
+    # ---------- Solana meme A/B shadow (Strategy C) ----------
+    def _ab_enabled(self) -> bool:
+        return str((self.settings.get("meme_exit") or {}).get("ab_shadow_c_enabled", True)).lower() in ("true", "1", "yes")
+
+    @staticmethod
+    def _mint_of(pos: Dict[str, Any]) -> Optional[str]:
+        try:
+            return (json.loads(pos["wallet_snap_json"]) if pos.get("wallet_snap_json") else {}).get("mint")
+        except Exception:
+            return None
+
+    def ab_tick(self, source_id: str, hi: float, lo: float, close: float, bar: bool = False) -> List[Dict[str, Any]]:
+        """Advance open Strategy C shadow rows for a source position (works even after Strategy A closed)."""
+        if not self._ab_enabled() or hi <= 0:
+            return []
+        with self.db.connect() as conn:
+            evts = ab_shadow.tick_c(conn, source_id, hi, lo, close, bar, self._meme_cfg())
+        for ev in evts:
+            self.db.log_event("monitor", "AB_SHADOW_CLOSED", f"[C shadow] {ev['symbol']} {ev['exit_reason']} net=${ev['net_pnl_usd']:+.2f}", symbol=ev["symbol"])
+        return evts
+
+    def ab_open_orphans(self) -> List[Dict[str, Any]]:
+        """Open C shadow rows whose Strategy A position already closed (still need live price polling)."""
+        with self.db.connect() as conn:
+            rows = ab_shadow.open_c_rows(conn)
+        return [r for r in rows if r["source_position_id"] not in self.active_positions]
+
+    def ab_tripwire(self, source_id: str, snap: Dict[str, Any], px: float, liq: float,
+                    dev_bal: Optional[float] = None, holders_bal: Optional[Dict[str, float]] = None) -> List[Dict[str, Any]]:
+        reason = self._tripwire_reason(snap, px, liq, dev_bal, holders_bal)
+        if not reason:
+            return []
+        with self.db.connect() as conn:
+            return ab_shadow.close_c_for_source(conn, source_id, max(px, 0.0), reason)
+
+    # ---------- trailing-stop engine ----------
+    def _meme_cfg(self) -> Dict[str, Any]:
+        c = dict(self.settings.get("meme_exit") or {})
+        return {"trail_activation_r": float(c.get("trail_activation_r", 1.5)), "trail_pct": float(c.get("trail_pct", 12.0)),
+                "partial_take_r": float(c.get("partial_take_r", 2.0)), "partial_take_pct": float(c.get("partial_take_pct", 40.0)),
+                "c_trail_pct": float(c.get("ab_shadow_c_trail_pct", 15.0)), "c_tight_trail_pct": float(c.get("ab_shadow_c_tight_trail_pct", 10.0)),
+                "tight_trail_r": float(c.get("tight_trail_r", 4.0)), "tight_trail_pct": float(c.get("tight_trail_pct", 10.0)),
+                "disable_time_exit_when_trailing": str(c.get("disable_time_exit_when_trailing", True)).lower() in ("true", "1", "yes")}
+
+    def _perp_cfg(self) -> Dict[str, float]:
+        c = dict(self.settings.get("perp_exit") or {})
+        return {"partial_r": float(c.get("partial_r", 2.0)), "partial_fraction": float(c.get("partial_fraction", 0.5)),
+                "runner_trail_r": float(c.get("runner_trail_r", 1.0)), "breakeven_r": float(c.get("breakeven_r", 1.0))}
+
+    def _init_trail_state(self, conn, pos: Dict[str, Any]) -> None:
+        changed = False
+        if pos.get("initial_stop_price") is None:
+            pos["initial_stop_price"] = float(pos["stop_price"]); changed = True
+        if pos.get("peak_price") is None:
+            pos["peak_price"] = float(pos["entry_price"]); changed = True
+        pos["trailing_active"] = int(pos.get("trailing_active") or 0)
+        pos["partial_taken"] = int(pos.get("partial_taken") or 0)
+        if changed:
+            conn.execute("UPDATE positions SET initial_stop_price=?, peak_price=? WHERE id=?",
+                         (pos["initial_stop_price"], pos["peak_price"], pos["id"]))
+
+    def _persist_trail(self, pos: Dict[str, Any]) -> None:
+        with self.db.connect() as conn:
+            conn.execute("UPDATE positions SET stop_price=?, peak_price=?, trailing_active=?, partial_taken=?, initial_stop_price=?, qty=?, notional_usd=?, risk_usd=?, fees_usd=?, slippage_usd=?, funding_usd=? WHERE id=?",
+                         (float(pos["stop_price"]), float(pos["peak_price"]), int(pos["trailing_active"]), int(pos.get("partial_taken") or 0),
+                          float(pos["initial_stop_price"]), float(pos["qty"]), float(pos["notional_usd"]), float(pos["risk_usd"]), float(pos["fees_usd"]),
+                          float(pos.get("slippage_usd") or 0.0), float(pos.get("funding_usd") or 0.0), pos["id"]))
+            if pos.get("lane") == "meme":
+                ab_shadow.mirror_a_trail(conn, pos)
+
+    def _r_unit(self, pos: Dict[str, Any]) -> float:
+        init = float(pos.get("initial_stop_price") if pos.get("initial_stop_price") is not None else pos["stop_price"])
+        return max(abs(float(pos["entry_price"]) - init), 1e-12)
+
+    def _meme_step(self, pos: Dict[str, Any], hi: float, lo: float):
+        """Meme Strategy A: BE+trail at +1.5R, bank partial_take_pct at +2R, trail rest trail_pct (tight above +4R)."""
+        if pos.get("initial_stop_price") is None:
+            pos["initial_stop_price"] = float(pos["stop_price"])
+        cfg = self._meme_cfg()
+        entry = float(pos["entry_price"]); R = self._r_unit(pos)
+        old = (float(pos["stop_price"]), float(pos.get("peak_price") or entry), int(pos.get("trailing_active") or 0))
+        pos["peak_price"] = max(float(pos.get("peak_price") or entry), hi)
+        pos["trailing_active"] = int(pos.get("trailing_active") or 0)
+        peak_r = (pos["peak_price"] - entry) / R
+        if peak_r >= cfg["trail_activation_r"] - 1e-9:
+            pos["trailing_active"] = 1
+            if (not int(pos.get("partial_taken") or 0) and cfg["partial_take_pct"] > 0
+                    and peak_r >= cfg["partial_take_r"] - 1e-9):
+                self._meme_partial_evt = self._take_partial(pos, entry + cfg["partial_take_r"] * R, cfg["partial_take_pct"] / 100.0)
+            pct = cfg["tight_trail_pct"] if peak_r >= cfg["tight_trail_r"] - 1e-9 else cfg["trail_pct"]
+            new_stop = max(float(pos["stop_price"]), entry, pos["peak_price"] * (1.0 - pct / 100.0))
+            if new_stop > float(pos["stop_price"]):
+                pos["stop_price"] = new_stop
+        if (float(pos["stop_price"]), pos["peak_price"], pos["trailing_active"]) != old:
+            self._persist_trail(pos)
+        if lo <= float(pos["stop_price"]):
+            return ("TRAILING_STOP" if pos["trailing_active"] else "STOP"), float(pos["stop_price"])
+        return None, None
+
+    def _perp_step(self, pos: Dict[str, Any], hi: float, lo: float):
+        """Perp: hard stop; 50% partial at +2R -> BE stop; runner trails 1R behind peak. LONG & SHORT."""
+        if pos.get("initial_stop_price") is None:
+            pos["initial_stop_price"] = float(pos["stop_price"])
+        cfg = self._perp_cfg()
+        short = str(pos.get("side") or "LONG").upper() == "SHORT"
+        entry = float(pos["entry_price"]); R = self._r_unit(pos); stop = float(pos["stop_price"])
+        adverse, favorable = (hi, lo) if short else (lo, hi)
+        hit = (adverse >= stop) if short else (adverse <= stop)
+        if hit:  # conservative: stop checked first within a bar
+            if int(pos.get("trailing_active") or 0):
+                return "TRAILING_STOP", stop, None
+            if abs(stop - entry) <= 1e-12 * max(1.0, abs(entry)) or ((stop <= entry) if short else (stop >= entry)):
+                return "BREAKEVEN_STOP", stop, None
+            return "STOP", stop, None
+        partial_evt = None
+        if not int(pos.get("partial_taken") or 0):
+            target = float(pos["target_price"])
+            reached = (favorable <= target) if short else (favorable >= target)
+            if not reached:
+                # +1.0R: ratchet hard stop to breakeven (persisted) before the 2R partial
+                be_r = cfg["breakeven_r"]
+                be_hit = (favorable <= entry - be_r * R) if short else (favorable >= entry + be_r * R)
+                if be_r > 0 and be_hit and ((stop > entry) if short else (stop < entry)):
+                    pos["stop_price"] = entry
+                    pos["peak_price"] = (min if short else max)(float(pos.get("peak_price") or entry), favorable)
+                    self._persist_trail(pos)
+                    self.db.log_event("monitor", "BREAKEVEN_RATCHET", f"{pos['symbol']} {'SHORT' if short else 'LONG'} +{be_r}R -> stop to BE {entry:.6g}", symbol=pos["symbol"])
+                return None, None, None
+            partial_evt = self._take_partial(pos, target, cfg["partial_fraction"])
+            pos["peak_price"] = target
+        if short:
+            pos["peak_price"] = min(float(pos.get("peak_price") or entry), favorable)
+            new_stop = min(float(pos["stop_price"]), entry, pos["peak_price"] + cfg["runner_trail_r"] * R)
+        else:
+            pos["peak_price"] = max(float(pos.get("peak_price") or entry), favorable)
+            new_stop = max(float(pos["stop_price"]), entry, pos["peak_price"] - cfg["runner_trail_r"] * R)
+        pos["stop_price"] = new_stop
+        pos["trailing_active"] = 1
+        self._persist_trail(pos)
+        return None, None, partial_evt
+
+    def _resolve_meme_paper_exit_price(
+        self,
+        pos: Dict[str, Any],
+        fallback_px: float,
+        qty_override: Optional[float] = None,
+        reason: str = "",
+    ) -> tuple[float, str]:
+        """For PAPER meme exits, try a fresh executable Jupiter sell quote; fall back safely to DexScreener mark."""
+        if (
+            pos.get("lane") != "meme"
+            or str(self.settings.get("mode", "PAPER")).upper() != "PAPER"
+            or fallback_px <= 0.0
+            or reason == "POOL_GONE"
+        ):
+            return float(fallback_px), "dexscreener_fallback"
+        mint = self._mint_of(pos)
+        if not mint:
+            return float(fallback_px), "dexscreener_fallback"
+        decimals = 6
+        try:
+            snap = json.loads(pos["wallet_snap_json"]) if pos.get("wallet_snap_json") else {}
+            if snap.get("decimals") is not None:
+                decimals = int(snap["decimals"])
+        except Exception:
+            decimals = 6
+        qty_ui = float(qty_override if qty_override is not None else pos.get("qty") or 0.0)
+        if qty_ui <= 0.0:
+            return float(fallback_px), "dexscreener_fallback"
+        try:
+            q = self._jupiter_sell_quote_fn(mint, qty_ui, decimals=decimals, timeout=3.5)
+            if q and float(q.get("price") or 0.0) > 0.0:
+                exec_px = float(q["price"])
+                # Guard against absurd decimal-mismatch quotes (<0.25x or >3.0x fallback)
+                if float(fallback_px) * 0.25 <= exec_px <= float(fallback_px) * 3.0:
+                    return exec_px, "jupiter_live"
+        except Exception:
+            pass
+        return float(fallback_px), "dexscreener_fallback"
+
+    def _take_partial(self, pos: Dict[str, Any], px: float, frac: float) -> Dict[str, Any]:
+        """Book frac of the position as its own CLOSED row (PARTIAL_2R) and shrink the open row (no double counting)."""
+        short = str(pos.get("side") or "LONG").upper() == "SHORT"
+        qty = float(pos["qty"]); pq = qty * frac
+        quote_source = "mark"
+        if pos.get("lane") == "meme":
+            px, quote_source = self._resolve_meme_paper_exit_price(pos, px, qty_override=pq, reason="PARTIAL_2R")
+        entry = float(pos["entry_price"])
+        fee_rate = 0.0025 if pos["lane"] == "meme" else 0.00035
+        entry_fee_part = float(pos["fees_usd"]) * frac
+        slip_part = float(pos.get("slippage_usd") or 0.0) * frac
+        fund_part = float(pos.get("funding_usd") or 0.0) * frac
+        gross = round(((entry - px) if short else (px - entry)) * pq, 4)
+        total_fees = round(entry_fee_part + px * pq * fee_rate, 4)
+        net = round(gross - total_fees - fund_part - slip_part, 4)
+        pid = f"{pos['id']}-P2R"
+        with self.db.connect() as conn:
+            conn.execute(
+                """INSERT INTO positions (id, ticket_id, opened_at, closed_at, lane, venue, symbol, group_name, side,
+                   entry_price, stop_price, target_price, r_unit, qty, notional_usd, risk_usd, risk_pct, bars_held, max_bars,
+                   stop_cloid, rule_hash, status, exit_reason, exit_price, gross_pnl_usd, fees_usd, funding_usd, slippage_usd, net_pnl_usd,
+                   initial_stop_price, peak_price, trailing_active, partial_taken)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'CLOSED','PARTIAL_2R',?,?,?,?,?,?,?,?,0,1)""",
+                (pid, pos["ticket_id"], pos["opened_at"], time.time(), pos["lane"], pos["venue"], pos["symbol"], pos["group_name"], pos["side"],
+                 entry, float(pos["stop_price"]), float(pos["target_price"]), float(pos["r_unit"]), pq, float(pos["notional_usd"]) * frac,
+                 float(pos["risk_usd"]) * frac, 0.0, int(pos["bars_held"]), int(pos["max_bars"]), None, pos["rule_hash"],
+                 px, gross, total_fees, fund_part, slip_part, net, pos.get("initial_stop_price"), px))
+        rem = 1.0 - frac
+        pos["qty"] = qty * rem
+        pos["notional_usd"] = float(pos["notional_usd"]) * rem
+        pos["risk_usd"] = float(pos["risk_usd"]) * rem
+        pos["fees_usd"] = float(pos["fees_usd"]) - entry_fee_part
+        pos["slippage_usd"] = float(pos.get("slippage_usd") or 0.0) - slip_part
+        pos["funding_usd"] = float(pos.get("funding_usd") or 0.0) - fund_part
+        pos["partial_taken"] = 1
+        pos["trailing_active"] = 1
+        pos["stop_price"] = min(float(pos["stop_price"]), entry) if short else max(float(pos["stop_price"]), entry)
+        self._persist_trail(pos)
+        if pos.get("lane") == "meme":
+            with self.db.connect() as conn:
+                ab_shadow.mirror_a_leg(conn, pos["id"], gross, total_fees, slip_part, net, False, px, "PARTIAL_2R")
+        self.governor.record_daily_pnl(net)
+        self.db.log_event("monitor", "PARTIAL_TAKEN", f"{pos['symbol']} PARTIAL_2R {frac:.0%} @ {px:.6g} net=${net:+.2f} quote_source={quote_source}", symbol=pos["symbol"])
+        return {"side": str(pos.get("side") or "LONG").upper(), "position_id": pid, "symbol": pos["symbol"], "exit_reason": "PARTIAL_2R", "exit_price": px, "net_pnl_usd": net,
+                "partial": True, "remaining_qty": pos["qty"], "new_stop": pos["stop_price"],
+                "fraction": frac, "lane": pos["lane"], "quote_source": quote_source}
+
+    def attach_wallet_snapshot(self, pos_id: str, snap: Dict[str, Any]) -> None:
+        raw = json.dumps(snap)
+        with self.db.connect() as conn:
+            conn.execute("UPDATE positions SET wallet_snap_json=? WHERE id=?", (raw, pos_id))
+            if snap.get("mint"):
+                conn.execute("UPDATE ab_shadow_trades SET mint=? WHERE source_position_id=?", (snap["mint"], pos_id))
+        if pos_id in self.active_positions:
+            self.active_positions[pos_id]["wallet_snap_json"] = raw
+
+    def check_meme_tripwires(
+        self,
+        pos_id: str,
+        current_price: float,
+        current_liq_usd: float,
+        current_dev_bal: Optional[float] = None,
+        current_holders_bal: Optional[Dict[str, float]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Wallets-first, pool-second, price-last rug-front-running tripwires for open Solana meme positions."""
+        pos = self.active_positions.get(pos_id)
+        if not pos or pos.get("lane") != "meme":
+            return None
+        snap = json.loads(pos["wallet_snap_json"]) if pos.get("wallet_snap_json") else {}
+        reason = self._tripwire_reason(snap, current_price, current_liq_usd, current_dev_bal, current_holders_bal)
+        if not reason:
+            return None
+        evt = self._close_position(pos, 0.0 if reason == "POOL_GONE" else current_price, reason, int(pos["bars_held"]))
+        self.active_positions.pop(pos_id, None)
+        return evt
+
+    def _tripwire_reason(self, snap: Dict[str, Any], current_price: float, current_liq_usd: float,
+                         current_dev_bal: Optional[float] = None, current_holders_bal: Optional[Dict[str, float]] = None) -> Optional[str]:
+        tw = self.settings.get("meme_tripwires") or {}
+        dev_arm_pct = float(tw.get("dev_arm_pct", 0.5))
+        dev_sell_pct = float(tw.get("dev_sell_pct", 15.0))
+        holders_peel_pct = float(tw.get("holders_peel_pct", 20.0))
+        holders_gone_min = int(tw.get("holders_gone", 2))
+        liq_drop_pct = float(tw.get("liq_drop_pct", 30.0))
+        if current_price <= 0:
+            return "POOL_GONE"
+        snap = snap or {}
+        if float(snap.get("dev0_pct") or 0.0) >= dev_arm_pct and current_dev_bal is not None:
+            dev0 = float(snap.get("dev0") or 0.0)
+            if dev0 > 0:
+                drop = (1.0 - float(current_dev_bal) / dev0) * 100.0
+                if drop >= dev_sell_pct:
+                    return f"DEV_SOLD(-{drop:.0f}%)"
+        holders0 = snap.get("holders0") or {}
+        if holders0 and current_holders_bal is not None:
+            before = sum(float(v) for v in holders0.values())
+            after = sum(float(current_holders_bal.get(a, 0.0)) for a in holders0)
+            gone = sum(1 for a, v0 in holders0.items() if float(v0) > 0 and float(current_holders_bal.get(a, 0.0)) <= 0)
+            peel = (1.0 - after / before) * 100.0 if before > 0 else 0.0
+            if peel >= holders_peel_pct or gone >= holders_gone_min:
+                return f"HOLDERS_EXIT(-{peel:.0f}%,{gone}gone)"
+        liq0 = float(snap.get("liq0") or 0.0)
+        if liq0 > 0 and current_liq_usd < liq0 * (1.0 - liq_drop_pct / 100.0):
+            return "LIQUIDITY_PULLED"
+        return None
+
+    def mark_unpriced_exit(self, pos_id: str, reason: str) -> None:
+        """Page 8: If an exit fails/partially fails, mark remaining exposure UNPRICED and alert."""
+        with self.db.connect() as conn:
+            conn.execute("UPDATE positions SET status='UNPRICED', exit_reason=? WHERE id=?", (f"UNPRICED:{reason}", pos_id))
+        if pos_id in self.active_positions:
+            self.active_positions[pos_id]["status"] = "UNPRICED"
+        self.db.log_event("monitor", "UNPRICED_EXPOSURE", f"Position {pos_id} marked UNPRICED: {reason}", level="CRITICAL")
+
+    def flatten_all(self, mark_prices: Optional[Dict[str, float]] = None) -> List[Dict[str, Any]]:
+        """Close all open paper positions immediately at mark/entry price and cancel resting tickets."""
+        mark_prices = mark_prices or {}
+        closed: List[Dict[str, Any]] = []
+        with self.db.connect() as conn:
+            conn.execute("UPDATE tickets SET status='CANCELED', decision_reason='FLATTEN' WHERE status IN ('APPROVED','PENDING')")
+        for pos_id, pos in list(self.active_positions.items()):
+            px = float(mark_prices.get(pos["symbol"]) or pos["entry_price"])
+            closed.append(self._close_position(pos, px, "FLATTEN", int(pos["bars_held"])))
+            self.active_positions.pop(pos_id, None)
+        self.db.log_event("monitor", "FLATTEN_ALL", f"Flattened {len(closed)} open positions", level="WARN")
+        return closed
+
+    def _close_position(self, pos: Dict[str, Any], exit_px: float, reason: str, bars_held: int) -> Dict[str, Any]:
+        qty = float(pos["qty"])
+        entry_px = float(pos["entry_price"])
+        short = str(pos.get("side") or "LONG").upper() == "SHORT"
+        quote_source = "mark"
+        if pos.get("lane") == "meme":
+            exit_px, quote_source = self._resolve_meme_paper_exit_price(pos, exit_px, qty_override=qty, reason=reason)
+        raw_exit_px = float(exit_px)
+        stop_slip_usd = 0.0
+        if (
+            pos.get("lane") == "perp"
+            and str(self.settings.get("mode", "PAPER")).upper() == "PAPER"
+            and reason in ("STOP", "TRAILING_STOP", "BREAKEVEN_STOP")
+            and raw_exit_px > 0.0
+        ):
+            slip_bp = float((self.settings.get("perp_exit") or {}).get("perp_stop_slippage_bp", 4.0))
+            if slip_bp > 0.0:
+                slip_frac = slip_bp / 10000.0
+                exit_px = round(raw_exit_px * (1.0 + slip_frac) if short else raw_exit_px * (1.0 - slip_frac), 8)
+                stop_slip_usd = round(abs(exit_px - raw_exit_px) * qty, 4)
+        gross = round(((entry_px - raw_exit_px) if short else (raw_exit_px - entry_px)) * qty, 4)
+        fee_rate = 0.0025 if pos["lane"] == "meme" else 0.00035
+        exit_fee = round(exit_px * qty * fee_rate, 4)
+        total_fees = round(float(pos["fees_usd"]) + exit_fee, 4)
+        funding_usd = float(pos.get("funding_usd", 0.0))
+        slippage_usd = round(float(pos.get("slippage_usd", 0.0)) + stop_slip_usd, 4)
+        net = round(gross - total_fees - funding_usd - slippage_usd, 4)
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                UPDATE positions
+                SET status='CLOSED', stop_price=?, closed_at=?, bars_held=?, exit_reason=?, exit_price=?,
+                    gross_pnl_usd=?, fees_usd=?, funding_usd=?, slippage_usd=?, net_pnl_usd=?
+                WHERE id=?
+                """,
+                (float(pos["stop_price"]), time.time(), bars_held, reason, exit_px, gross, total_fees, funding_usd, slippage_usd, net, pos["id"]),
+            )
+            if pos.get("stop_cloid"):
+                conn.execute(
+                    "UPDATE orders SET status=?, updated_at=? WHERE cloid=?",
+                    ("FILLED" if reason in ("STOP", "TRAILING_STOP", "BREAKEVEN_STOP") else "CANCELED", time.time(), pos["stop_cloid"]),
+                )
+            if pos.get("lane") == "meme":
+                ab_shadow.mirror_a_leg(conn, pos["id"], gross, total_fees, slippage_usd, net, True, exit_px, reason, bars_held)
+                if reason not in ("STOP", "TRAILING_STOP", "TIME_12"):
+                    # rug tripwire / pool gone / flatten hits the shared token for both variants
+                    ab_shadow.close_c_for_source(conn, pos["id"], exit_px, reason)
+        if pos.get("lane") == "meme" and pos.get("wallet_snap_json"):
+            try:
+                _snap = json.loads(pos["wallet_snap_json"])
+                _buyers = _snap.get("confluence_buyers") or []
+                if _buyers:
+                    _total_net = round(net + float(pos.get("partial_net_pnl_usd") or 0.0), 4)
+                    smart_wallets.record_trade_outcome(
+                        self.db, self.settings, _buyers, pos["symbol"],
+                        str(_snap.get("mint") or pos["symbol"]), _total_net,
+                    )
+            except Exception:
+                pass
+        self.governor.record_daily_pnl(net)
+        self.db.log_event("monitor", "POSITION_CLOSED", f"{pos['symbol']} closed via {reason} @ {exit_px:.6g} net=${net:+.2f} quote_source={quote_source}", symbol=pos["symbol"])
+        return {"position_id": pos["id"], "symbol": pos["symbol"], "exit_reason": reason, "exit_price": exit_px, "net_pnl_usd": net, "side": str(pos.get("side") or "LONG").upper(), "quote_source": quote_source}
+
+    def watchdog_check(self, max_age_s: float = 30.0) -> Dict[str, Any]:
+        now = time.time()
+        stale: List[str] = []
+        healthy: List[str] = []
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT agent, ts, status FROM heartbeats").fetchall()
+        for r in rows:
+            ag = r["agent"]
+            if (now - float(r["ts"])) > max_age_s:
+                stale.append(ag)
+                self.missed_beats[ag] = self.missed_beats.get(ag, 0) + 1
+            else:
+                healthy.append(ag)
+                self.missed_beats[ag] = 0
+        tripped = [ag for ag, cnt in self.missed_beats.items() if cnt >= 3]
+        if tripped:
+            self.governor.set_heartbeat_breaker(True, ",".join(tripped))
+        return {"healthy": healthy, "stale": stale, "tripped_3x": tripped, "max_age_s": max_age_s}
+
+    def reconcile_live_venues(
+        self,
+        hl_address: Optional[str] = None,
+        sol_address: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Read-only reconciliation against real Hyperliquid clearinghouseState and Solana hot wallet balances."""
+        hl_addr = hl_address or str(self.settings.get("hl_address") or "").strip()
+        sol_addr = sol_address or str(self.settings.get("solana_hot_wallet_address") or "").strip()
+
+        hl_state = hl_clearinghouse_state(hl_addr) if hl_addr else {"account_value_usd": 0.0, "withdrawable_usd": 0.0, "positions": []}
+        sol_bal = solana_sol_balance(sol_addr) if sol_addr else 0.0
+        sol_usdc = solana_usdc_balance(sol_addr) if sol_addr else 0.0
+
+        live_hl_syms = {p["symbol"]: p["size"] for p in hl_state.get("positions", [])}
+        db_hl_syms = {p["symbol"]: float(p["qty"]) for p in self.active_positions.values() if p.get("venue") == "hyperliquid"}
+        position_drifts: List[str] = []
+        for sym in sorted(set(live_hl_syms) | set(db_hl_syms)):
+            l_sz = live_hl_syms.get(sym, 0.0)
+            d_sz = db_hl_syms.get(sym, 0.0)
+            if abs(l_sz - d_sz) > 1e-4:
+                position_drifts.append(f"{sym}:db={d_sz:.6f},live={l_sz:.6f}")
+
+        total_venue_usdc = round(float(hl_state.get("account_value_usd", 0.0)) + float(sol_usdc), 4)
+        return {
+            "hl_account_value_usd": float(hl_state.get("account_value_usd", 0.0)),
+            "hl_withdrawable_usd": float(hl_state.get("withdrawable_usd", 0.0)),
+            "hl_live_positions": hl_state.get("positions", []),
+            "sol_balance": round(sol_bal, 9),
+            "sol_usdc_balance": round(sol_usdc, 6),
+            "sol_gas_reserve_ok": sol_bal >= 0.02,
+            "total_venue_equity_usd": total_venue_usdc,
+            "position_drifts": position_drifts,
+        }
+
+    def midnight_reconcile(self, venue_equity_usd: Optional[float] = None) -> Dict[str, Any]:
+        ledger_eq = self.governor.get_equity()
+        live_detail: Optional[Dict[str, Any]] = None
+        if venue_equity_usd is None and self.settings.get("mode") == "LIVE":
+            live_detail = self.reconcile_live_venues()
+            venue_eq = float(live_detail["total_venue_equity_usd"])
+            if live_detail["position_drifts"]:
+                self.db.log_event("monitor", "POSITION_DRIFT", f"Live position drift: {live_detail['position_drifts']}", level="CRITICAL")
+        else:
+            venue_eq = ledger_eq if venue_equity_usd is None else float(venue_equity_usd)
+        ok = self.governor.check_balance_reconcile(ledger_eq, venue_eq)
+        res: Dict[str, Any] = {
+            "ok": ok,
+            "ledger_equity_usd": round(ledger_eq, 2),
+            "venue_equity_usd": round(venue_eq, 2),
+            "diff_usd": round(abs(ledger_eq - venue_eq), 4),
+        }
+        if live_detail is not None:
+            res["live_venues"] = live_detail
+        return res

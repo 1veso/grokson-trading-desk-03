@@ -1,0 +1,810 @@
+"""Always-on 8-Agent PAPER Trading Daemon (/workspace/desk/run.py).
+Rebuilds state on startup, runs 5m closed-bar + 3s settle Scout->Verifier->Cost->Planner->Governor->Executor cycles,
+30s Monitor heartbeat watchdog, midnight reconcile, and Telegram polling.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import signal
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List
+
+DESK_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(DESK_DIR))
+
+from db import DATA_DIR, DeskDB, load_settings
+from feeds import (
+    check_clock_drift_s,
+    dexscreener_discover_solana_mints,
+    dexscreener_token,
+    dexscreener_tokens_batch,
+    get_rpc_health,
+    hl_candles,
+    hl_l2_book,
+    hl_meta_and_ctxs,
+    hl_perp_universe,
+    fetch_btc_macro_regime,
+    macro_regime_size_mult,
+    hl_htf_trend,
+    rugcheck_report,
+    solana_get_mint_info,
+    solana_multi_balances,
+    solana_wallet_balance,
+    solana_wallet_snapshot,
+)
+from governor import RiskGovernor
+from agents.scout import ScoutAgent
+from agents.verifier import VerifierAgent
+from agents.lab import StrategyLabAgent
+from agents.cost import CostGateAgent
+from agents.planner import PlannerAgent
+from agents.executor import ExecutorAgent, PaperVenueLedger
+from agents.monitor import MonitorAgent
+from agents.reporter import ReporterAgent
+from telegram_bot import TelegramController
+import smart_wallets
+import copy_signals
+from velocity_tracker import VelocityTracker
+
+LOG_DIR = DESK_DIR / "logs"
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[
+        logging.FileHandler(LOG_DIR / "desk.log"),
+        logging.StreamHandler(sys.stdout),
+    ],
+)
+log = logging.getLogger("desk")
+
+CORE_PERPS = ["HYPE", "SOL", "ETH", "ARB", "BTC", "SUI", "DOGE"]
+WATCH_MEMES = [
+    ("BONK", "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"),
+    ("JUP", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"),
+    ("POPCAT", "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"),
+    ("WIF", "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm"),
+]
+
+_RUNNING = True
+
+
+def record_monitor_tick(db: DeskDB, gap_s: float, duration_s: float, now_ts: Optional[float] = None) -> Dict[str, Any]:
+    """Persist 20s monitor loop tick telemetry and count stalls (>25s gap or >5s tick duration)."""
+    ts = float(now_ts if now_ts is not None else time.time())
+    try:
+        raw = db.get_meta("monitor_telemetry_json")
+        cur = json.loads(raw) if raw else {}
+    except Exception:
+        cur = {}
+    stalled = (float(gap_s) > 25.0) or (float(duration_s) > 5.0)
+    stall_count = int(cur.get("stall_count") or 0) + (1 if stalled else 0)
+    longest_gap = max(float(cur.get("longest_gap_s") or 0.0), float(gap_s))
+    telemetry = {
+        "stall_count": stall_count,
+        "longest_gap_s": round(longest_gap, 3),
+        "last_tick_ts": round(ts, 3),
+        "last_tick_duration_s": round(float(duration_s), 3),
+    }
+    db.set_meta("monitor_telemetry_json", json.dumps(telemetry))
+    if stalled:
+        db.log_event(
+            "monitor", "MONITOR_STALL",
+            f"Monitor tick stall detected: gap={gap_s:.2f}s dur={duration_s:.2f}s total_stalls={stall_count}",
+            level="WARN",
+        )
+    return telemetry
+
+
+class _Obj(dict):
+    """dict with attribute access (OPEN alert formatting)."""
+    __getattr__ = dict.get
+
+
+def _stop_handler(signum, frame):
+    global _RUNNING
+    log.info("Received signal %s -> shutting down cleanly", signum)
+    _RUNNING = False
+
+
+signal.signal(signal.SIGTERM, _stop_handler)
+signal.signal(signal.SIGINT, _stop_handler)
+
+
+class TradingDeskDaemon:
+    def __init__(self):
+        self.settings = load_settings()
+        if self.settings.get("mode", "PAPER") != "PAPER":
+            raise RuntimeError("Refusing to start non-PAPER mode without STEP 15 sign-off.")
+        self.db = DeskDB()
+        self.gov = RiskGovernor(self.db, self.settings)
+        self.scout = ScoutAgent(self.db, self.settings)
+        self.verifier = VerifierAgent(self.db, self.settings)
+        self.lab = StrategyLabAgent(self.db, self.settings)
+        self.cost_gate = CostGateAgent(self.db, self.settings)
+        self.planner = PlannerAgent(self.db, self.gov, self.settings)
+        self.venue = PaperVenueLedger()
+        self.executor = ExecutorAgent(self.db, self.gov, self.planner, self.venue, self.settings)
+        self.monitor = MonitorAgent(self.db, self.gov, self.settings)
+        self.reporter = ReporterAgent(self.db, self.gov, self.settings)
+        self.tg = TelegramController(self.db, self.gov, self.monitor, self.reporter)
+        self.rule_hash = self.lab.rule_hash()
+        self._last_reconcile_day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        self._cycle_count = 0
+        self.velocity = VelocityTracker()
+        self._tracked_memes: List[Dict[str, Any]] = [
+            {"symbol": s, "mint": m, "source": "anchor"} for s, m in WATCH_MEMES
+        ]
+        self._fast_eval_cooldown: Dict[str, float] = {}
+        self._fast_eval_cooldown_s: float = 90.0
+        self._last_copy_poll_ts: float = 0.0
+        self._last_kolscan_check_ts: float = 0.0
+
+    def startup_rebuild(self) -> None:
+        log.info("=== GROKSON DESK // NODE-03 STARTING (MODE=%s, HASH=%s) ===", self.settings["mode"], self.rule_hash)
+        with self.db.connect() as conn:
+            smart_wallets.ensure_schema(conn)
+            copy_signals.ensure_schema(conn)
+        self._refresh_macro_regime(force=True)
+        rebuilt = self.monitor.rebuild_state()
+        drift = check_clock_drift_s()
+        self.gov.check_clock_drift(drift)
+        self.db.set_meta("daemon_started_at", str(int(time.time())))
+        self.db.set_meta("daemon_status", "RUNNING")
+        for ag in ("scout", "verifier", "lab", "cost", "planner", "executor", "monitor", "reporter"):
+            self.db.heartbeat(ag, "OK", "Daemon online")
+        log.info("Startup rebuild complete: %d open positions, clock_drift=%.3fs", len(rebuilt), drift)
+
+    def _refresh_macro_regime(self, force: bool = False) -> Dict[str, Any]:
+        mcfg = self.settings.get("macro_regime") or {}
+        sma_days = int(mcfg.get("btc_sma_days", 20))
+        info = fetch_btc_macro_regime(sma_days=sma_days, cache_ttl_s=900.0, force=force)
+        try:
+            self.db.set_meta("macro_regime_json", json.dumps(info))
+        except Exception:
+            pass
+        return info
+
+    def _poll_copy_signals(self) -> Dict[str, Any]:
+        """Fail-soft poll of watched human Solana wallets for fresh meme buys."""
+        try:
+            with self.db.connect() as conn:
+                res = copy_signals.poll_watched_wallets(conn, self.settings, timeout=2.5, wall_timeout=8.0)
+            if res.get("new_buys", 0) > 0:
+                log.info(
+                    "Copy watcher: polled=%d swaps=%d new_buys=%d active_mints=%d (%dms)",
+                    res.get("watched_wallets", 0), res.get("swaps_scanned", 0),
+                    res.get("new_buys", 0), res.get("active_mints", 0), res.get("poll_duration_ms", 0),
+                )
+            return res
+        except Exception as exc:
+            log.warning("Copy watcher poll error (non-fatal): %s", exc)
+            return {"error": str(exc)}
+
+    def _refresh_kolscan_if_due(self) -> None:
+        """Fail-soft daily KOLscan leaderboard refresh (enforces <= max_tx_per_day)."""
+        try:
+            with self.db.connect() as conn:
+                res = copy_signals.refresh_kolscan_wallets(conn, self.settings, force=False)
+            if not res.get("skipped"):
+                log.info(
+                    "KOLscan refresh: checked=%d added=%d rejected_bots=%d err=%s",
+                    res.get("checked", 0), res.get("added", 0), res.get("rejected_bots", 0), res.get("error"),
+                )
+        except Exception as exc:
+            log.warning("KOLscan refresh error (non-fatal): %s", exc)
+
+    def _record_copy_outcome(self, cand: Dict[str, Any], status: str, reason: str) -> None:
+        if not (cand.get("copy_signal") or int(cand.get("copy_signal_wallets") or 0) > 0):
+            return
+        mint = cand.get("mint")
+        if not mint:
+            return
+        try:
+            with self.db.connect() as conn:
+                copy_signals.update_signal_outcome(conn, mint, status, reason, symbol=cand.get("symbol"))
+        except Exception as exc:
+            log.warning("Copy outcome update skipped for %s: %s", mint[:8], exc)
+
+    def run_5m_cycle(self) -> Dict[str, Any]:
+        self._cycle_count += 1
+        t0 = time.time()
+        log.info("--- Starting 5m PAPER scan cycle #%d ---", self._cycle_count)
+        macro_info = self._refresh_macro_regime()
+
+        # Check clock drift breaker (#6)
+        drift = check_clock_drift_s()
+        self.gov.check_clock_drift(drift)
+
+        candidates: List[Dict[str, Any]] = []
+        hl_meta = hl_meta_and_ctxs()
+        by_coin = hl_meta["by_coin"]
+        books: Dict[str, Dict[str, Any]] = {}
+
+        # 1. Scan Hyperliquid Perp Lane (dynamic top-N liquid universe) + update Monitor exits on latest closed bar
+        scfg = self.settings["scout"]
+        universe = hl_perp_universe(by_coin, int(scfg.get("perp_universe_size", 18)), float(scfg.get("perp_min_24h_vol_usd", 20_000_000)),
+                                     float(scfg.get("spot_perp_vol_24h_min", 5_000_000)))
+        for p in self.monitor.active_positions.values():
+            if p.get("lane") == "perp" and p["symbol"] not in universe:
+                universe.append(p["symbol"])
+        self._perp_universe = list(universe)
+        perp_fail_counts: Dict[str, int] = {}
+        for coin in universe:
+            if coin not in by_coin:
+                continue
+            try:
+                meta = by_coin[coin]
+                book = hl_l2_book(coin)
+                books[coin] = book
+                bars = hl_candles(coin, "5m", 2)
+                if not bars:
+                    continue
+                # Monitor exit check on latest closed bar for any open position
+                closed_evts = self.monitor.check_bar(coin, bars[-1], funding_rate_hourly=meta["funding"]) or []
+                for ce in closed_evts:
+                    eq_now = self.gov.get_equity()
+                    mode_lbl = self.settings.get("mode", "PAPER")
+                    if ce.get("partial"):
+                        self.tg.send_message(
+                            f"[{mode_lbl}] PARTIAL 50% @ 2R {ce.get('side', 'LONG')} {ce['symbol']} | Exit ${ce['exit_price']:.6g} | "
+                            f"Realized ${ce['net_pnl_usd']:+.2f} | Remaining 50% trailing 1R, stop ${ce['new_stop']:.6g} | Equity ${eq_now:,.2f}"
+                        )
+                        continue
+                    self.tg.send_message(
+                        f"[{mode_lbl}] CLOSE {ce.get('side', 'LONG')} {ce['symbol']} ({ce['exit_reason']}) | "
+                        f"Exit ${ce['exit_price']:.6g} | Net ${ce['net_pnl_usd']:+.2f} | Equity ${eq_now:,.2f}"
+                    )
+
+                top5 = min(sum(px * sz for px, sz in book["asks"][:5]), sum(px * sz for px, sz in book["bids"][:5]))
+                depth_ratio = round(min(10.0, top5 / 1000.0), 3)
+                htf = hl_htf_trend(coin) if scfg.get("perp_htf_trend_filter", True) else None
+                sig = self.scout.evaluate_bars(
+                    symbol=coin, bars=bars, lane="perp",
+                    spread_bp=book["spread_bp"], vol_24h_usd=meta["day_ntl_vlm"],
+                    depth_ratio=depth_ratio, quote_age_s=time.time() - book["fetched_at"],
+                    perp_premium_bp=meta["premium_bp"],
+                    funding_rate_hourly=meta["funding"], htf=htf,
+                )
+                fk = str(sig.get("first_fail") or "PASS").split(":")[0]
+                perp_fail_counts[fk] = perp_fail_counts.get(fk, 0) + 1
+                if sig["passed"]:
+                    candidates.append(sig)
+            except Exception as exc:
+                log.warning("Perp scan error (%s): %s", coin, exc)
+        log.info("Perp lane: scanned %d/%d liquid perps in %.1fs | gates=%s", sum(perp_fail_counts.values()), len(universe), time.time() - t0, perp_fail_counts)
+
+        # 2. Scan Solana Meme Lane (Dynamic DexScreener Discovery + Core Anchors)
+        # Live 5m mark for open Solana meme positions (stop/target/time exits)
+        for p in [p for p in list(self.monitor.active_positions.values()) if p.get("lane") == "meme"]:
+            try:
+                snap = json.loads(p["wallet_snap_json"]) if p.get("wallet_snap_json") else {}
+                mint = snap.get("mint")
+                if not mint:
+                    continue
+                pair = (dexscreener_token(mint).get("pairs") or [None])[0]
+                px = float(pair.get("priceUsd") or 0.0) if pair else 0.0
+                if px > 0:
+                    for evt in self.monitor.check_bar(p["symbol"], {"h": px, "l": px, "c": px}) or []:
+                        self._notify_meme_evt(evt)
+            except Exception as exc:
+                log.warning("Meme 5m mark skipped for %s: %s", p.get("symbol"), exc)
+        # A/B shadow: 5m bar tick for Strategy C rows whose Strategy A position already closed
+        self.poll_ab_orphans(bar=True)
+        discovered = dexscreener_discover_solana_mints(WATCH_MEMES, max_mints=30, min_liq_usd=float(self.settings["scout"]["meme_liq_min"]))
+        try:
+            with self.db.connect() as conn:
+                active_copy = copy_signals.get_active_copy_signals(conn, self.settings)
+        except Exception:
+            active_copy = {}
+        seen_mints = {d["mint"] for d in discovered}
+        for cmint, cs in active_copy.items():
+            if cmint not in seen_mints:
+                discovered.append({"symbol": cs.get("symbol") or "", "mint": cmint, "source": "copy_signal"})
+                seen_mints.add(cmint)
+        if discovered:
+            self._tracked_memes = list(discovered)
+        dex_batch = dexscreener_tokens_batch([d["mint"] for d in discovered])
+        chg_1m_map = self.velocity.record_batch(dex_batch)
+        self._persist_velocity_meta()
+        meme_scanned = 0
+        meme_passed = 0
+        meme_fail_counts: Dict[str, int] = {}
+        for item in discovered:
+            mint = item["mint"]
+            cs_item = active_copy.get(mint)
+            try:
+                dex = dex_batch.get(mint) or {"mint": mint, "pairs": [], "fetched_at": time.time()}
+                if not dex["pairs"]:
+                    meme_fail_counts["no_solana_pair"] = meme_fail_counts.get("no_solana_pair", 0) + 1
+                    if cs_item:
+                        with self.db.connect() as conn:
+                            copy_signals.update_signal_outcome(conn, mint, "BLOCKED", "no_solana_pair")
+                    continue
+                meme_scanned += 1
+                top_pair = dex["pairs"][0]
+                sym = item["symbol"] or ((top_pair.get("baseToken") or {}).get("symbol") or mint[:6])
+                sig = self.scout.evaluate_meme_pool(
+                    sym, mint, top_pair,
+                    quote_age_s=time.time() - float(dex.get("fetched_at", time.time())),
+                    chg_1m=chg_1m_map.get(mint),
+                    copy_signal=cs_item,
+                )
+                if sig["passed"]:
+                    meme_passed += 1
+                    sig["dex_data"] = dex
+                    sig["discovery_source"] = item["source"]
+                    if cs_item:
+                        sig["copy_signal"] = cs_item
+                    candidates.append(sig)
+                elif sig.get("first_fail"):
+                    fkey = str(sig["first_fail"]).split(":")[0]
+                    meme_fail_counts[fkey] = meme_fail_counts.get(fkey, 0) + 1
+                    if cs_item:
+                        wait_only = (
+                            cs_item.get("entry_mode") == "single_wallet_breakout"
+                            and fkey in ("no_breakout", "no_5m_breakout", "low_rel_vol", "weak_buyer_flow")
+                        )
+                        with self.db.connect() as conn:
+                            copy_signals.update_signal_outcome(
+                                conn, mint, "WATCHING" if wait_only else "BLOCKED", str(sig["first_fail"]), symbol=sym
+                            )
+            except Exception as exc:
+                log.warning("Meme scan error (%s): %s", mint[:8], exc)
+
+        # Check RPC health breaker (#8)
+        self.gov.set_rpc_breaker(get_rpc_health()["high_error_rate"])
+
+        top3 = self.scout.select_top_candidates(candidates, top_k=3)
+        executed = 0
+        for cand in top3:
+            sym = cand["symbol"]
+            lane = cand["lane"]
+            # Limits first: a blocked entry never touches Verifier/RugCheck/Jupiter/RPC
+            pre_block = self.gov.can_open_symbol(sym, lane, cand.get("side") if lane == "perp" else None, mint=cand.get("mint") if lane == "meme" else None)
+            if pre_block:
+                log.info("Pre-network guard skipped %s (%s): %s", sym, lane, pre_block)
+                continue
+            if lane == "perp":
+                ver = self.verifier.verify_perp(sym, by_coin)
+                if ver["decision"] != "PASS":
+                    continue
+                book = books[sym]
+                side = cand.get("side", "LONG")
+                if side == "SHORT":
+                    entry_est = book["best_bid"] or cand["close_price"]
+                else:
+                    entry_est = book["best_ask"] or cand["close_price"]
+                stop_dist = float(cand.get("stop_dist_pct") or self.scout.atr_stop_pct(0.0, entry_est))
+                stop_px = entry_est * (1.0 + stop_dist) if side == "SHORT" else entry_est * (1.0 - stop_dist)
+                r_bp = stop_dist * 10000.0
+                reward_bp = max(50.0, 2.0 * r_bp)
+                sizing = self.gov.size_for_trade("perp", entry_est, stop_px)
+                macro_mult = macro_regime_size_mult(self.settings, "perp", side, macro_info)
+                eff_notional = round(float(sizing["notional_usd"]) * macro_mult, 4)
+                if eff_notional < 25.0:
+                    continue
+                cg = self.cost_gate.find_largest_passing_perp_size(
+                    sym, book, eff_notional, reward_bp=reward_bp, funding_rate_hourly=by_coin[sym]["funding"], side=side
+                )
+                if not cg["passed"]:
+                    continue
+                tkt = self.planner.build_ticket(
+                    sym, "perp", cand["close_price"], cg["worst_entry_price"], stop_px,
+                    cand["bar_ts"], cg["total_cycle_bp"], self.rule_hash,
+                    breakout_level=(cand["breakdown_low"] if side == "SHORT" else cand["breakout_high"]), side=side,
+                )
+                if macro_mult != 1.0:
+                    for k in ("qty", "notional_usd", "risk_usd", "risk_pct"):
+                        if k in tkt and tkt[k] is not None:
+                            tkt[k] = round(float(tkt[k]) * macro_mult, 8)
+                tkt["macro_regime"] = macro_info.get("regime")
+                tkt["macro_mult"] = macro_mult
+                dec = self.gov.reserve_ticket(tkt, data_age_s=time.time() - book["fetched_at"])
+                if dec.approved:
+                    res = self.executor.execute_ticket(tkt, fill_price_override=cg["entry_vwap"])
+                    if res.get("status") == "OPENED":
+                        executed += 1
+                        self.monitor.rebuild_state()
+                        tkt = _Obj({**tkt, **(self.monitor.active_positions.get(res.get("position_id")) or {})})
+                        mode_lbl = self.settings.get("mode", "PAPER")
+                        from server import compute_position_leverage
+                        _lev = compute_position_leverage("perp", float(tkt.notional_usd), self.gov.get_equity(), float(self.settings.get("perp_leverage", 20)))
+                        self.tg.send_message(
+                            f"[{mode_lbl}] OPEN {side} {sym} (perp) @ ${tkt.entry_price:.6g} | "
+                            f"Stop ${tkt.stop_price:.6g} ({stop_dist*100:.2f}% ATR) | BE @ +1R | 2R ${tkt.target_price:.6g} (50% partial, runner trails 1R) | "
+                            f"Notional ${tkt.notional_usd:,.2f} | Risk ${tkt.risk_usd:.2f} | "
+                            f"Lev: {_lev['applied_leverage']:.2f}x acct ({int(_lev['margin_leverage'])}x margin, ${_lev['margin_usd']:,.0f} used)"
+                        )
+            elif lane == "meme":
+                if self._execute_meme_candidate(cand):
+                    executed += 1
+
+        # Midnight UTC reconcile & paper nights increment
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if today != self._last_reconcile_day:
+            self.monitor.midnight_reconcile()
+            nights = int(self.db.get_meta("paper_nights_completed", "0") or 0) + 1
+            self.db.set_meta("paper_nights_completed", str(nights))
+            self._last_reconcile_day = today
+
+        elapsed = round(time.time() - t0, 2)
+        self.db.set_meta("last_scan_ts", str(int(time.time())))
+        self.db.set_meta("scan_cycles_completed", str(self._cycle_count))
+        self.db.heartbeat("scout", "OK", f"Cycle #{self._cycle_count}: {len(candidates)} pass, {executed} filled ({elapsed}s)")
+        self.db.heartbeat("monitor", "OK", f"Open positions: {len(self.monitor.active_positions)}")
+        self.db.heartbeat("reporter", "OK", f"Equity=${self.gov.get_equity():.2f}")
+        top_fails = ", ".join(f"{k}={v}" for k, v in sorted(meme_fail_counts.items(), key=lambda kv: -kv[1])[:4]) or "none"
+        log.info("Cycle #%d done in %.2fs | perp=%d meme_discovered=%d(scanned=%d,pass=%d,fails:[%s]) | candidates=%d | executed=%d | open=%d",
+                 self._cycle_count, elapsed, len(books), len(discovered), meme_scanned, meme_passed, top_fails, len(candidates), executed, len(self.monitor.active_positions))
+        return {"cycle": self._cycle_count, "candidates": len(candidates), "executed": executed, "elapsed_s": elapsed}
+
+    def _persist_velocity_meta(self) -> None:
+        st = self.velocity.status()
+        self.db.set_meta("velocity_tracked_pools", str(st["tracked_pools"]))
+        self.db.set_meta("velocity_ready_pools", str(st["ready_pools"]))
+        self.db.set_meta("velocity_last_sample_ts", str(st["last_sample_ts"]))
+
+    def _execute_meme_candidate(self, cand: Dict[str, Any]) -> bool:
+        """Run full post-scout pipeline for a Solana meme candidate: Verifier -> Confluence -> Snapshot -> Cost -> Execute."""
+        sym = cand["symbol"]
+        mint = cand["mint"]
+        trig_tag = cand.get("trigger_tag") or "[5M]"
+        pre_block = self.gov.can_open_symbol(sym, "meme", mint=mint)
+        if pre_block:
+            log.info("Pre-network guard skipped %s %s (meme): %s", sym, trig_tag, pre_block)
+            self._record_copy_outcome(cand, "SKIPPED", str(pre_block))
+            return False
+        ver = self.verifier.verify_solana_meme(sym, mint, dex_data=cand.get("dex_data"), require_rugcheck=True)
+        if ver["decision"] != "PASS":
+            self._record_copy_outcome(cand, "BLOCKED", f"verifier:{ver.get('failed_field') or ver.get('reason') or 'blocked'}")
+            return False
+        ver_ev = ver.get("evidence") or {}
+        rc = ver_ev.get("rugcheck") or {}
+        pair_addr = ver_ev.get("pool") or (((cand.get("dex_data") or {}).get("pairs") or [{}])[0].get("pairAddress"))
+        conf = smart_wallets.check_confluence(self.db, self.settings, sym, mint, pair_address=pair_addr)
+        if not conf["passed"]:
+            log.info(
+                "Meme confluence skip %s %s (%s): confluence_fail:buyers=%d<%d note=%s",
+                sym, trig_tag, mint[:8], conf["distinct_buyers"], conf["min_distinct_buyers"], conf["note"],
+            )
+            self.db.log_event(
+                "scout", "CONFLUENCE_SKIP",
+                f"{sym} {trig_tag} confluence_fail:buyers={conf['distinct_buyers']}<{conf['min_distinct_buyers']} ({conf['note']})",
+                level="INFO", symbol=sym,
+            )
+            self._record_copy_outcome(cand, "BLOCKED", f"confluence_fail:buyers={conf['distinct_buyers']}<{conf['min_distinct_buyers']}")
+            return False
+        if conf["smart_hits"] > 0:
+            cand["rank_score"] = round(float(cand.get("rank_score") or 1.0) * float(conf["boost_mult"]), 4)
+            cand["confluence_tag"] = conf["tag"]
+        # Rule: no wallet snapshot, no meme trade
+        try:
+            snap = solana_wallet_snapshot(mint, rc.get("creator"), rc.get("top10_accounts") or [], cand.get("liquidity_usd", 0.0))
+        except Exception as exc:
+            log.warning("Meme snapshot failed for %s (%s) -> skipping entry", sym, exc)
+            self._record_copy_outcome(cand, "BLOCKED", "snapshot_failed")
+            return False
+        snap["trigger_tag"] = trig_tag
+        snap["chg_1m"] = cand.get("chg_1m")
+        snap["chg_5m"] = cand.get("chg_5m")
+        snap["confluence_buyers"] = conf["buyers"]
+        snap["confluence_distinct_buyers"] = conf["distinct_buyers"]
+        snap["confluence_smart_hits"] = conf["smart_hits"]
+        snap["confluence_tag"] = conf["tag"]
+        if cand.get("copy_tag"):
+            snap["copy_tag"] = cand.get("copy_tag")
+            snap["copy_signal_wallets"] = int(cand.get("copy_signal_wallets") or 0)
+            snap["copy_signal_labels"] = list(cand.get("copy_signal_labels") or [])
+        if ver_ev.get("decimals") is not None:
+            snap["decimals"] = int(ver_ev["decimals"])
+        macro_info = self._refresh_macro_regime()
+        macro_mult = macro_regime_size_mult(self.settings, "meme", "LONG", macro_info)
+        meme_cap = float(self.settings["size_caps"]["meme"])
+        try:
+            planned = self.gov.size_for_trade("meme", cand["close_price"] * 1.003, cand["signal_low"])
+            desired_usd = (min(meme_cap, float(planned.get("notional_usd") or 0.0)) or meme_cap) * macro_mult
+        except Exception:
+            desired_usd = meme_cap * macro_mult
+        cg = self.cost_gate.find_largest_passing_meme_size(sym, mint, desired_usd)
+        if not cg["passed"]:
+            self._record_copy_outcome(cand, "BLOCKED", f"cost_gate:{cg.get('reason') or 'failed'}")
+            return False
+        tkt = self.planner.build_ticket(
+            sym, "meme", cand["close_price"], cand["close_price"] * 1.003, cand["signal_low"],
+            cand["bar_ts"], cg["total_cycle_bp"], self.rule_hash, breakout_level=cand["breakout_high"]
+        )
+        tkt["mint"] = mint
+        if macro_mult != 1.0:
+            for k in ("qty", "notional_usd", "risk_usd", "risk_pct"):
+                if k in tkt and tkt[k] is not None:
+                    tkt[k] = round(float(tkt[k]) * macro_mult, 8)
+        tkt["macro_regime"] = macro_info.get("regime")
+        tkt["macro_mult"] = macro_mult
+        # Clamp ticket to the largest size the CostGate actually passed (exit-impact / cycle-cost safe)
+        cg_size = float(cg.get("size_usd") or 0.0)
+        if cg_size > 0 and float(tkt.get("notional_usd") or 0.0) > cg_size:
+            f = cg_size / float(tkt["notional_usd"])
+            for k in ("qty", "notional_usd", "risk_usd", "risk_pct"):
+                if k in tkt and tkt[k] is not None:
+                    tkt[k] = round(float(tkt[k]) * f, 8)
+            tkt["cost_gate_clamped"] = True
+        tkt["trigger_tag"] = trig_tag
+        tkt["confluence"] = {
+            "distinct_buyers": conf["distinct_buyers"],
+            "smart_hits": conf["smart_hits"],
+            "tag": conf["tag"],
+            "boost_mult": conf["boost_mult"],
+        }
+        dec = self.gov.reserve_ticket(tkt, data_age_s=1.0)
+        if not dec.approved:
+            self._record_copy_outcome(cand, "BLOCKED", f"governor:{getattr(dec, 'reason', 'rejected')}")
+            return False
+        res = self.executor.execute_ticket(tkt, fill_price_override=cand["close_price"])
+        if res.get("status") == "OPENED":
+            self._record_copy_outcome(cand, "EXECUTED", f"opened:{res.get('position_id')}")
+            self.monitor.rebuild_state()
+            self.monitor.attach_wallet_snapshot(res["position_id"], snap)
+            tkt = _Obj({**tkt, **(self.monitor.active_positions.get(res.get("position_id")) or {})})
+            mode_lbl = self.settings.get("mode", "PAPER")
+            smart_tag = f" {conf['tag']}" if conf.get("tag") else ""
+            cs_labels = list(cand.get("copy_signal_labels") or [])
+            cs_info = ""
+            if cand.get("copy_tag"):
+                lbl_str = ", ".join(str(x).split(" (")[0][:18] for x in cs_labels[:3])
+                cs_info = f" | Copy: {cand['copy_tag']}" + (f" ({lbl_str})" if lbl_str else "")
+            self.db.log_event(
+                "executor", "MEME_OPEN",
+                f"{sym} {trig_tag}{smart_tag} entry=${tkt.entry_price:.6g} chg_1m={cand.get('chg_1m')} chg_5m={cand.get('chg_5m')}",
+                level="INFO", symbol=sym,
+            )
+            from server import compute_position_leverage
+            _lev = compute_position_leverage("meme", float(tkt.notional_usd), self.gov.get_equity(), float(self.settings.get("perp_leverage", 20)))
+            self.tg.send_message(
+                f"[{mode_lbl}] OPEN LONG {sym} {trig_tag}{smart_tag} (meme) @ ${tkt.entry_price:.6g} | "
+                f"Stop ${tkt.stop_price:.6g} | 40% @2R + trail -12% (-10% >4R) | "
+                f"Buyers(15m): {conf['distinct_buyers']} | Smart hits: {conf['smart_hits']}{cs_info} | "
+                f"Notional ${tkt.notional_usd:,.2f} | Risk ${tkt.risk_usd:.2f} | "
+                f"Lev: {_lev['applied_leverage']:.2f}x (1x spot)"
+            )
+            return True
+        self._record_copy_outcome(cand, "SKIPPED", f"executor:{res.get('status') or 'not_opened'}")
+        return False
+
+    def poll_meme_velocity(self) -> int:
+        """Fast 20s Solana meme velocity sampler: updates rolling 1m buffer and triggers [1M_FAST] breakouts."""
+        if not self._tracked_memes:
+            return 0
+        try:
+            with self.db.connect() as conn:
+                active_copy = copy_signals.get_active_copy_signals(conn, self.settings)
+        except Exception:
+            active_copy = {}
+        tracked_items = list(self._tracked_memes[:30])
+        tracked_set = {d.get("mint") for d in tracked_items if d.get("mint")}
+        for cmint, cs in active_copy.items():
+            if cmint not in tracked_set:
+                tracked_items.append({"symbol": cs.get("symbol") or "", "mint": cmint, "source": "copy_signal"})
+                tracked_set.add(cmint)
+        mints = [d["mint"] for d in tracked_items if d.get("mint")]
+        if not mints:
+            return 0
+        dex_batch = dexscreener_tokens_batch(mints)
+        chg_1m_map = self.velocity.record_batch(dex_batch)
+        self._persist_velocity_meta()
+
+        if self.gov.is_killed():
+            return 0
+        if self.db.get_meta("lane_paused_meme", "0") == "1" or self.db.get_meta("lane_paused_meme_rpc", "0") == "1":
+            return 0
+
+        now = time.time()
+        # Prune expired per-mint cooldowns
+        self._fast_eval_cooldown = {
+            m: ts for m, ts in self._fast_eval_cooldown.items() if now - ts < self._fast_eval_cooldown_s
+        }
+        min_m1 = float(self.settings["scout"].get("meme_1m_breakout_pct", 1.5))
+        fast_candidates: List[Dict[str, Any]] = []
+        for item in tracked_items:
+            mint = item.get("mint")
+            if not mint:
+                continue
+            cs_item = active_copy.get(mint)
+            is_multi_copy = bool(cs_item and cs_item.get("entry_mode") == "multi_wallet")
+            chg_1m = chg_1m_map.get(mint)
+            if not is_multi_copy and (chg_1m is None or chg_1m < min_m1):
+                continue
+            if now - self._fast_eval_cooldown.get(mint, 0.0) < self._fast_eval_cooldown_s:
+                continue
+            dex = dex_batch.get(mint)
+            if not dex or not dex.get("pairs"):
+                continue
+            top_pair = dex["pairs"][0]
+            sym = item.get("symbol") or ((top_pair.get("baseToken") or {}).get("symbol") or mint[:6])
+            if self.gov.can_open_symbol(sym, "meme", mint=mint):
+                continue
+            self._fast_eval_cooldown[mint] = now
+            sig = self.scout.evaluate_meme_pool(
+                sym, mint, top_pair,
+                quote_age_s=max(0.0, now - float(dex.get("fetched_at", now))),
+                chg_1m=chg_1m,
+                copy_signal=cs_item,
+            )
+            if sig["passed"]:
+                sig["dex_data"] = dex
+                sig["discovery_source"] = item.get("source", "velocity_fast")
+                if cs_item:
+                    sig["copy_signal"] = cs_item
+                fast_candidates.append(sig)
+                log.info(
+                    "Fast 1m breakout candidate %s [1M_FAST]: chg_1m=%.2f%% chg_5m=%.2f%% liq=$%.0f",
+                    sig["symbol"], chg_1m, float(sig.get("chg_5m") or 0.0), float(sig.get("liquidity_usd") or 0.0),
+                )
+
+        executed = 0
+        if fast_candidates:
+            for cand in self.scout.select_top_candidates(fast_candidates, top_k=2):
+                if self._execute_meme_candidate(cand):
+                    executed += 1
+        return executed
+
+    def poll_meme_tripwires(self) -> None:
+        """Poll open Solana meme positions every 20s: dev wallet -> top-10 holders -> pool liquidity."""
+        meme_positions = [p for p in self.monitor.active_positions.values() if p.get("lane") == "meme"]
+        for p in meme_positions:
+            snap = json.loads(p["wallet_snap_json"]) if p.get("wallet_snap_json") else {}
+            mint = snap.get("mint")
+            if not mint:
+                continue
+            try:
+                dex = dexscreener_token(mint)
+                pair = (dex.get("pairs") or [None])[0]
+                px = float(pair.get("priceUsd") or 0.0) if pair else 0.0
+                liq = float((pair.get("liquidity") or {}).get("usd") or 0.0) if pair else 0.0
+                dev_bal = solana_wallet_balance(snap["creator"], mint) if snap.get("creator") else None
+                h0 = snap.get("holders0") or {}
+                h_now = solana_multi_balances(list(h0.keys())) if h0 else None
+                evt = self.monitor.check_meme_tripwires(p["id"], px, liq, dev_bal, h_now)
+                if evt:
+                    log.warning("MEME TRIPWIRE FIRED: %s", evt)
+                    self.tg.send_message(f"TRIPWIRE EXIT: {evt['symbol']} {evt['exit_reason']} net=${evt['net_pnl_usd']:+.2f}")
+                elif px > 0:
+                    evt = self.monitor.check_meme_price(p["id"], px)
+                    if evt:
+                        log.info("MEME EXIT: %s", evt)
+                        self._notify_meme_evt(evt)
+            except Exception as exc:
+                log.warning("Meme tripwire poll skipped for %s: %s", p["symbol"], exc)
+        self.poll_ab_orphans(bar=False)
+
+    def _notify_meme_evt(self, evt: Dict[str, Any]) -> None:
+        mode_lbl = self.settings.get("mode", "PAPER")
+        for e in ([evt["partial_evt"]] if evt.get("partial_evt") else []) + [evt]:
+            if e.get("partial"):
+                frac = float(e.get("fraction") or 0.4)
+                cfg = self.settings.get("meme_exit") or {}
+                self.tg.send_message(
+                    f"[{mode_lbl}] PARTIAL {frac:.0%} @ 2R {e['symbol']} (meme) | Exit ${e['exit_price']:.6g} | Realized ${e['net_pnl_usd']:+.2f} | "
+                    f"Remaining {1 - frac:.0%} trailing {float(cfg.get('trail_pct', 12)):.0f}% (-{float(cfg.get('tight_trail_pct', 10)):.0f}% >4R), stop ${e['new_stop']:.6g} | Equity ${self.gov.get_equity():,.2f}")
+            else:
+                self.tg.send_message(f"[{mode_lbl}] CLOSE {e['symbol']} (meme) {e['exit_reason']} @ ${e['exit_price']:.6g} | net=${e['net_pnl_usd']:+.2f}")
+
+    def poll_ab_orphans(self, bar: bool = False) -> None:
+        """Keep polling live prices for Strategy C shadow rows after Strategy A already closed (no equity impact)."""
+        try:
+            orphans = self.monitor.ab_open_orphans()
+        except Exception as exc:
+            log.warning("A/B orphan lookup failed: %s", exc)
+            return
+        for r in orphans:
+            mint = r.get("mint")
+            if not mint:
+                continue
+            try:
+                dex = dexscreener_token(mint)
+                pair = (dex.get("pairs") or [None])[0]
+                px = float(pair.get("priceUsd") or 0.0) if pair else 0.0
+                liq = float((pair.get("liquidity") or {}).get("usd") or 0.0) if pair else 0.0
+                snap = {}
+                with self.db.connect() as conn:
+                    row = conn.execute("SELECT wallet_snap_json FROM positions WHERE id=?", (r["source_position_id"],)).fetchone()
+                if row and row["wallet_snap_json"]:
+                    snap = json.loads(row["wallet_snap_json"])
+                dev_bal = solana_wallet_balance(snap["creator"], mint) if (snap.get("creator") and not bar) else None
+                h0 = snap.get("holders0") or {}
+                h_now = solana_multi_balances(list(h0.keys())) if (h0 and not bar) else None
+                evts = self.monitor.ab_tripwire(r["source_position_id"], snap, px, liq, dev_bal, h_now)
+                if not evts and px > 0:
+                    evts = self.monitor.ab_tick(r["source_position_id"], px, px, px, bar=bar)
+                for ev in evts:
+                    log.info("A/B SHADOW C CLOSED: %s", ev)
+            except Exception as exc:
+                log.warning("A/B shadow poll skipped for %s: %s", r.get("symbol"), exc)
+
+    def run_forever(self) -> None:
+        self.startup_rebuild()
+        # Run first scan immediately so live telemetry populates right away
+        try:
+            self.run_5m_cycle()
+        except Exception as exc:
+            log.exception("Initial scan cycle error: %s", exc)
+
+        # Initial copy-signal poll on startup (fail-soft)
+        self._poll_copy_signals()
+        self._last_copy_poll_ts = time.time()
+
+        last_hb = time.time()
+        last_meme_poll = time.time()
+        last_bar_slot = int(time.time() // 300)
+        copy_poll_interval = float((self.settings.get("copy_signals") or {}).get("poll_interval_s", 60.0))
+        while _RUNNING:
+            now = time.time()
+            # Refresh monitor heartbeat immediately if >=20s elapsed (including right after VM resume)
+            if now - last_hb >= 20.0:
+                self.db.heartbeat("monitor", "OK", f"Watchdog alive; open={len(self.monitor.active_positions)}")
+                last_hb = now
+            if not _RUNNING:
+                break
+            # Throttled copy-signal wallet watcher poll (default 60s)
+            if now - self._last_copy_poll_ts >= copy_poll_interval:
+                self._poll_copy_signals()
+                self._last_copy_poll_ts = time.time()
+            if not _RUNNING:
+                break
+            # Throttled KOLscan daily refresh check (checked every 3600s; module enforces 24h interval)
+            if now - self._last_kolscan_check_ts >= 3600.0:
+                self._refresh_kolscan_if_due()
+                self._last_kolscan_check_ts = time.time()
+            if not _RUNNING:
+                break
+            # 20s Solana meme wallet/LP rug-tripwire poll + stall telemetry
+            if now - last_meme_poll >= 20.0:
+                _gap_s = now - last_meme_poll
+                _t0 = time.time()
+                if any(p.get("lane") == "meme" for p in self.monitor.active_positions.values()):
+                    self.poll_meme_tripwires()
+                else:
+                    self.poll_ab_orphans(bar=False)
+                if _RUNNING:
+                    try:
+                        self.poll_meme_velocity()
+                    except Exception as exc:
+                        log.warning("Fast 1m velocity poll error: %s", exc)
+                _dur_s = time.time() - _t0
+                record_monitor_tick(self.db, _gap_s, _dur_s, now_ts=time.time())
+                last_meme_poll = time.time()
+                self.db.heartbeat("monitor", "OK", f"Watchdog alive; open={len(self.monitor.active_positions)}")
+                last_hb = last_meme_poll
+            if not _RUNNING:
+                break
+            # Fast 2s Telegram command poll so /profit, /status, /positions reply right away
+            self.tg.poll_commands()
+            if not _RUNNING:
+                break
+            # 5m closed bar + 3s settle trigger
+            slot = int(now // 300)
+            sec_in_slot = now % 300
+            if slot > last_bar_slot and sec_in_slot >= 3.0:
+                last_bar_slot = slot
+                try:
+                    self.run_5m_cycle()
+                except Exception as exc:
+                    log.exception("5m cycle error: %s", exc)
+                self.db.heartbeat("monitor", "OK", f"Post-5m cycle alive; open={len(self.monitor.active_positions)}")
+                last_hb = time.time()
+            # Interruptible 2s sleep so SIGTERM exits in <=0.5s
+            for _ in range(4):
+                if not _RUNNING:
+                    break
+                time.sleep(0.5)
+
+        self.db.set_meta("daemon_status", "STOPPED")
+        log.info("Daemon stopped cleanly.")
+
+
+if __name__ == "__main__":
+    TradingDeskDaemon().run_forever()

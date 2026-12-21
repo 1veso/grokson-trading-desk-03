@@ -1,0 +1,5 @@
+requests==2.34.2
+base58==2.2.0
+solders==0.29.0
+eth-account==0.13.7
+hyperliquid-python-sdk==0.24.1

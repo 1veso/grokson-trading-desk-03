@@ -1,0 +1,1996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GROKSON // NODE-03 — LIVE NEON TRADING HUD</title>
+<style>
+  :root {
+    --bg-void: #030612;
+    --bg-deep: #060a1c;
+    --panel-bg: rgba(6, 12, 30, 0.78);
+    --panel-bg-strong: rgba(5, 10, 26, 0.90);
+    --cyan: #00f6ff;
+    --cyan-soft: #0aefff;
+    --cyan-dim: rgba(0, 246, 255, 0.22);
+    --white-neon: #f5fcff;
+    --pink: #ff1f8f;
+    --pink-soft: #ff4fd8;
+    --pink-dim: rgba(255, 31, 143, 0.24);
+    --text-muted: #7eb8d6;
+    --border-cyan: rgba(0, 246, 255, 0.42);
+    --border-pink: rgba(255, 31, 143, 0.45);
+    --font-display: "Orbitron", "Eurostile", "Bank Gothic", "Rajdhani", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-void);
+    color: var(--white-neon);
+    font-family: var(--font-mono);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  /* Full-bleed background 3D synthwave grid + explosive action FX canvases */
+  #bgCanvas, #fxCanvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    display: block;
+    pointer-events: none;
+  }
+  #bgCanvas { z-index: 0; }
+  #fxCanvas { z-index: 40; }
+
+  /* Subtle CRT scanline + retro vignette overlay */
+  .crt-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    pointer-events: none;
+    background:
+      repeating-linear-gradient(
+        to bottom,
+        rgba(0, 246, 255, 0.025) 0px,
+        rgba(0, 246, 255, 0.025) 1px,
+        transparent 1px,
+        transparent 3px
+      ),
+      radial-gradient(ellipse at center, transparent 58%, rgba(2, 4, 14, 0.72) 100%);
+  }
+
+  /* Main 1280x800 full-viewport command grid */
+  .hud-shell {
+    position: relative;
+    z-index: 10;
+    width: 100vw;
+    height: 100vh;
+    padding: 8px 10px 6px 10px;
+    display: grid;
+    grid-template-rows: 66px 1fr 178px 28px;
+    gap: 8px;
+  }
+
+  /* Retro-futuristic chamfered HUD panel */
+  .hud-panel {
+    position: relative;
+    background: var(--panel-bg);
+    border: 1px solid var(--border-cyan);
+    box-shadow:
+      0 0 18px rgba(0, 246, 255, 0.14),
+      inset 0 1px 0 rgba(245, 252, 255, 0.35),
+      inset 0 0 24px rgba(0, 246, 255, 0.06);
+    clip-path: polygon(
+      10px 0, calc(100% - 10px) 0,
+      100% 10px, 100% calc(100% - 10px),
+      calc(100% - 10px) 100%, 10px 100%,
+      0 calc(100% - 10px), 0 10px
+    );
+    backdrop-filter: blur(8px);
+    overflow: hidden;
+  }
+
+  .hud-panel.pink-accent {
+    border-color: var(--border-pink);
+    box-shadow:
+      0 0 18px rgba(255, 31, 143, 0.16),
+      inset 0 1px 0 rgba(255, 79, 216, 0.45),
+      inset 0 0 24px rgba(255, 31, 143, 0.06);
+  }
+
+  .hud-panel::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 14px; right: 14px; height: 1px;
+    background: linear-gradient(90deg, transparent, var(--cyan), var(--white-neon), var(--pink), transparent);
+    opacity: 0.85;
+    pointer-events: none;
+  }
+
+  .panel-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 12px 4px 12px;
+    border-bottom: 1px solid rgba(0, 246, 255, 0.2);
+    background: linear-gradient(90deg, rgba(0, 246, 255, 0.12), rgba(255, 31, 143, 0.06), transparent);
+  }
+
+  .panel-title {
+    font-family: var(--font-display);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: var(--white-neon);
+    text-shadow: 0 0 8px var(--cyan), 0 0 16px rgba(0, 246, 255, 0.5);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .panel-title .dot {
+    width: 7px; height: 7px;
+    background: var(--cyan);
+    box-shadow: 0 0 8px var(--cyan), 0 0 14px var(--white-neon);
+    transform: rotate(45deg);
+  }
+  .panel-title .dot.pink {
+    background: var(--pink);
+    box-shadow: 0 0 8px var(--pink), 0 0 14px var(--pink-soft);
+  }
+
+  .panel-meta {
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--cyan-soft);
+    text-shadow: 0 0 6px rgba(0, 246, 255, 0.45);
+  }
+
+  /* ==================== ROW 1: TOP COMMAND HEADER ==================== */
+  .top-bar {
+    display: grid;
+    grid-template-columns: 310px 1fr 370px;
+    align-items: center;
+    padding: 0 14px;
+    gap: 12px;
+    background: linear-gradient(180deg, rgba(8, 16, 40, 0.92), rgba(4, 9, 24, 0.86));
+  }
+
+  .brand-block {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+  }
+
+  .brand-hex {
+    width: 40px; height: 40px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    background: radial-gradient(circle, rgba(0, 246, 255, 0.28), rgba(255, 31, 143, 0.16));
+    border: 1.5px solid var(--cyan);
+    clip-path: polygon(50% 0%, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%);
+    box-shadow: 0 0 16px rgba(0, 246, 255, 0.5);
+    font-family: var(--font-display);
+    font-weight: 900;
+    font-size: 15px;
+    color: var(--white-neon);
+    text-shadow: 0 0 10px var(--cyan), 0 0 18px var(--pink);
+  }
+
+  .brand-title {
+    font-family: var(--font-display);
+    font-size: 17px;
+    font-weight: 900;
+    letter-spacing: 2.2px;
+    color: var(--white-neon);
+    text-shadow: 0 0 6px var(--white-neon), 0 0 14px var(--cyan), 0 0 26px rgba(0, 246, 255, 0.7);
+    line-height: 1.1;
+  }
+  .brand-title span {
+    color: var(--cyan);
+  }
+
+  .brand-sub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+    font-size: 10px;
+    letter-spacing: 1.2px;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    border-radius: 2px;
+    text-transform: uppercase;
+  }
+  .badge-paper {
+    background: rgba(0, 246, 255, 0.16);
+    border: 1px solid var(--cyan);
+    color: var(--white-neon);
+    box-shadow: 0 0 10px rgba(0, 246, 255, 0.45);
+  }
+  .badge-live {
+    background: rgba(255, 31, 143, 0.25);
+    border: 1px solid var(--pink);
+    color: var(--white-neon);
+    box-shadow: 0 0 12px rgba(255, 31, 143, 0.7);
+  }
+  .badge-ok {
+    background: rgba(0, 246, 255, 0.12);
+    border: 1px solid rgba(0, 246, 255, 0.5);
+    color: var(--cyan);
+  }
+  .badge-warn {
+    background: rgba(255, 31, 143, 0.22);
+    border: 1px solid var(--pink);
+    color: var(--pink-soft);
+    animation: pulsePink 1.2s infinite;
+  }
+
+  /* Center Hero Readout */
+  .hero-metrics {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+  }
+
+  .metric-box {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 2px 10px;
+    border-left: 2px solid rgba(0, 246, 255, 0.35);
+  }
+  .metric-box:first-child { border-left: none; padding-left: 0; }
+
+  .metric-lbl {
+    font-size: 9px;
+    letter-spacing: 1.6px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+  }
+
+  .metric-val {
+    font-family: var(--font-display);
+    font-size: 21px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    color: var(--white-neon);
+    text-shadow: 0 0 8px var(--white-neon), 0 0 18px var(--cyan);
+    line-height: 1.15;
+  }
+  .metric-val.sm { font-size: 15px; }
+  .metric-val.pos { color: var(--cyan); text-shadow: 0 0 10px var(--cyan), 0 0 20px rgba(0, 246, 255, 0.6); }
+  .metric-val.neg { color: var(--pink-soft); text-shadow: 0 0 10px var(--pink), 0 0 20px rgba(255, 31, 143, 0.7); }
+
+  .metric-sub {
+    font-size: 10px;
+    color: var(--cyan-soft);
+    letter-spacing: 0.6px;
+  }
+
+  /* Right Controls & Clock */
+  .controls-block {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .clock-readout {
+    text-align: right;
+    margin-right: 4px;
+  }
+  .clock-time {
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+    color: var(--white-neon);
+    text-shadow: 0 0 8px var(--cyan);
+  }
+  .clock-zone {
+    font-size: 9px;
+    letter-spacing: 1.4px;
+    color: var(--pink-soft);
+    text-shadow: 0 0 6px rgba(255, 31, 143, 0.6);
+  }
+
+  .hud-btn {
+    cursor: pointer;
+    font-family: var(--font-display);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.3px;
+    padding: 8px 10px;
+    border: 1px solid var(--cyan);
+    background: rgba(0, 246, 255, 0.12);
+    color: var(--white-neon);
+    text-shadow: 0 0 6px var(--cyan);
+    clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+    transition: all 0.15s ease;
+    white-space: nowrap;
+  }
+  .hud-btn:hover {
+    background: rgba(0, 246, 255, 0.28);
+    box-shadow: 0 0 14px rgba(0, 246, 255, 0.65);
+    transform: translateY(-1px);
+  }
+  .hud-btn:active { transform: translateY(0); }
+  .hud-btn.active-state {
+    background: rgba(0, 246, 255, 0.32);
+    box-shadow: 0 0 16px var(--cyan);
+  }
+
+  .hud-btn.btn-kill {
+    border-color: var(--pink);
+    background: rgba(255, 31, 143, 0.18);
+    color: var(--white-neon);
+    text-shadow: 0 0 8px var(--pink);
+    box-shadow: 0 0 10px rgba(255, 31, 143, 0.3);
+  }
+  .hud-btn.btn-kill:hover {
+    background: rgba(255, 31, 143, 0.36);
+    box-shadow: 0 0 18px rgba(255, 31, 143, 0.85);
+  }
+  .hud-btn.btn-kill.armed {
+    background: var(--pink);
+    color: #fff;
+    box-shadow: 0 0 24px var(--pink), 0 0 40px var(--pink-soft);
+    animation: pulsePink 0.55s infinite;
+  }
+
+  /* ==================== ROW 2: MAIN TACTICAL CORE ==================== */
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1.26fr 1fr;
+    gap: 8px;
+    min-height: 0;
+  }
+
+  .col-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+  }
+
+  /* Left Top: Equity Oscilloscope */
+  .eq-panel {
+    flex: 0 0 45%;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .eq-canvas-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    padding: 4px 8px 6px 8px;
+  }
+  #eqCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .eq-overlay-tag {
+    position: absolute;
+    top: 8px;
+    right: 14px;
+    font-size: 10px;
+    letter-spacing: 1px;
+    padding: 2px 8px;
+    background: rgba(3, 6, 18, 0.78);
+    border: 1px solid rgba(0, 246, 255, 0.35);
+    color: var(--white-neon);
+    text-shadow: 0 0 6px var(--cyan);
+  }
+
+  /* Left Bottom: Active Positions Tactical Lock-On Cards */
+  .pos-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .pos-list {
+    flex: 1;
+    min-height: 0;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+  }
+
+  .pos-card {
+    position: relative;
+    padding: 8px 11px;
+    background: linear-gradient(135deg, rgba(0, 246, 255, 0.08), rgba(6, 12, 32, 0.92) 55%, rgba(255, 31, 143, 0.08));
+    border: 1px solid rgba(0, 246, 255, 0.42);
+    box-shadow: inset 0 0 18px rgba(0, 246, 255, 0.07), 0 0 12px rgba(0, 246, 255, 0.12);
+    clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  }
+  .pos-card.neg-card {
+    border-color: rgba(255, 31, 143, 0.5);
+    box-shadow: inset 0 0 18px rgba(255, 31, 143, 0.08), 0 0 12px rgba(255, 31, 143, 0.16);
+  }
+
+  .pos-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 5px;
+  }
+  .pos-id {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .pos-side {
+    font-family: var(--font-display);
+    font-size: 10px;
+    font-weight: 900;
+    padding: 2px 6px;
+    background: rgba(0, 246, 255, 0.2);
+    border: 1px solid var(--cyan);
+    color: var(--white-neon);
+    text-shadow: 0 0 6px var(--cyan);
+  }
+  .pos-sym {
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    color: var(--white-neon);
+    text-shadow: 0 0 8px var(--white-neon), 0 0 14px var(--cyan);
+  }
+  .pos-stop-badge {
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    padding: 1px 6px;
+    border: 1px solid var(--cyan);
+    color: var(--cyan);
+    background: rgba(0, 246, 255, 0.1);
+  }
+  .pos-pnl-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .pos-pnl {
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 900;
+  }
+  .pos-r {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 2px;
+  }
+  .pos-r.pos { background: rgba(0, 246, 255, 0.18); color: var(--cyan); border: 1px solid rgba(0, 246, 255, 0.5); }
+  .pos-r.neg { background: rgba(255, 31, 143, 0.2); color: var(--pink-soft); border: 1px solid rgba(255, 31, 143, 0.55); }
+
+  .pos-prices {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--text-muted);
+    margin-bottom: 5px;
+  }
+  .pos-prices b {
+    color: var(--white-neon);
+    text-shadow: 0 0 6px rgba(0, 246, 255, 0.45);
+  }
+
+  /* Glowing STOP -> ENTRY -> TARGET Progress Bar */
+  .range-track {
+    position: relative;
+    height: 10px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, rgba(255, 31, 143, 0.45) 0%, rgba(245, 252, 255, 0.18) 33%, rgba(0, 246, 255, 0.45) 100%);
+    border: 1px solid rgba(0, 246, 255, 0.35);
+    overflow: visible;
+    margin-bottom: 4px;
+  }
+  .range-entry-mark {
+    position: absolute;
+    top: -2px; bottom: -2px;
+    width: 2px;
+    background: var(--white-neon);
+    box-shadow: 0 0 8px var(--white-neon);
+  }
+  .range-cursor {
+    position: absolute;
+    top: -3px;
+    width: 8px;
+    height: 14px;
+    transform: translateX(-50%);
+    background: var(--white-neon);
+    border: 1px solid var(--cyan);
+    box-shadow: 0 0 10px var(--white-neon), 0 0 18px var(--cyan);
+    transition: left 0.4s ease;
+  }
+  .range-cursor.neg {
+    border-color: var(--pink);
+    box-shadow: 0 0 10px var(--white-neon), 0 0 18px var(--pink);
+  }
+
+  .range-labels {
+    display: flex;
+    justify-content: space-between;
+    font-size: 9px;
+    letter-spacing: 0.6px;
+  }
+  .lbl-stop { color: var(--pink-soft); text-shadow: 0 0 6px rgba(255, 31, 143, 0.6); }
+  .lbl-entry { color: var(--white-neon); }
+  .lbl-target { color: var(--cyan); text-shadow: 0 0 6px rgba(0, 246, 255, 0.6); }
+
+  /* Right Top: 8-Agent Holographic Neural Radar */
+  .radar-panel {
+    flex: 0 0 60%;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .radar-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
+  #radarCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .breakers-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    padding: 4px 8px 6px 8px;
+    border-top: 1px solid rgba(0, 246, 255, 0.18);
+    background: rgba(3, 7, 20, 0.72);
+  }
+  .brk-chip {
+    font-size: 8.5px;
+    letter-spacing: 0.7px;
+    padding: 2px 5px;
+    text-align: center;
+    border: 1px solid rgba(0, 246, 255, 0.3);
+    background: rgba(0, 246, 255, 0.08);
+    color: var(--cyan-soft);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .brk-chip.tripped {
+    border-color: var(--pink);
+    background: rgba(255, 31, 143, 0.28);
+    color: var(--white-neon);
+    box-shadow: 0 0 10px var(--pink);
+    animation: pulsePink 0.9s infinite;
+  }
+
+  /* Right Bottom: Solana 20s Meme Rug-Tripwire & Discovery Telemetry */
+  .meme-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .meme-body {
+    flex: 1;
+    padding: 7px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .meme-stats-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .m-stat {
+    padding: 5px 7px;
+    background: rgba(0, 246, 255, 0.06);
+    border: 1px solid rgba(0, 246, 255, 0.26);
+    text-align: center;
+  }
+  .m-stat.pink {
+    background: rgba(255, 31, 143, 0.08);
+    border-color: rgba(255, 31, 143, 0.35);
+  }
+  .m-stat-val {
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 900;
+    color: var(--white-neon);
+    text-shadow: 0 0 8px var(--cyan);
+  }
+  .m-stat.pink .m-stat-val { text-shadow: 0 0 8px var(--pink); }
+  .m-stat-lbl {
+    font-size: 8.5px;
+    letter-spacing: 0.9px;
+    color: var(--text-muted);
+    margin-top: 1px;
+  }
+
+  .tripwire-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .tw-box {
+    padding: 5px 6px;
+    border: 1px solid rgba(255, 31, 143, 0.35);
+    background: linear-gradient(180deg, rgba(255, 31, 143, 0.12), rgba(4, 8, 22, 0.85));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+  }
+  .tw-name {
+    font-size: 8.5px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    color: var(--pink-soft);
+  }
+  .tw-cnt {
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 900;
+    color: var(--white-neon);
+    text-shadow: 0 0 8px var(--pink);
+  }
+  .tw-thr {
+    font-size: 8px;
+    color: var(--text-muted);
+  }
+
+  /* ==================== ROW 3: BOTTOM SIGNAL TAPE + COPY SIGNALS ==================== */
+  .bottom-grid {
+    display: grid;
+    grid-template-columns: 1.28fr 1fr;
+    gap: 8px;
+    min-height: 0;
+  }
+  .tape-panel, .copy-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .tape-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 205px;
+    gap: 0;
+  }
+  .copy-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 8px 4px 10px;
+  }
+  .copy-badge {
+    display: inline-block;
+    font-size: 8.5px;
+    font-weight: 900;
+    letter-spacing: 0.7px;
+    padding: 1px 5px;
+    margin-left: 4px;
+    color: var(--white-neon);
+    background: rgba(255, 31, 143, 0.28);
+    border: 1px solid var(--pink);
+    text-shadow: 0 0 6px var(--pink);
+  }
+  .cs-mode {
+    font-size: 8.5px;
+    font-weight: 800;
+    padding: 1px 4px;
+    letter-spacing: 0.6px;
+  }
+  .cs-mode-multi { background: rgba(255, 31, 143, 0.24); color: var(--pink-soft); border: 1px solid var(--pink); }
+  .cs-mode-single { background: rgba(0, 246, 255, 0.16); color: var(--cyan); border: 1px solid rgba(0, 246, 255, 0.45); }
+  .cs-st {
+    font-size: 8.5px;
+    font-weight: 900;
+    padding: 1px 5px;
+    letter-spacing: 0.6px;
+  }
+  .cs-st-executed { background: rgba(0, 246, 255, 0.30); color: var(--white-neon); border: 1px solid var(--cyan); text-shadow: 0 0 6px var(--cyan); }
+  .cs-st-watching { background: rgba(0, 246, 255, 0.12); color: var(--cyan-soft); border: 1px solid rgba(0, 246, 255, 0.4); }
+  .cs-st-blocked { background: rgba(255, 31, 143, 0.22); color: var(--pink-soft); border: 1px solid rgba(255, 31, 143, 0.55); }
+  .cs-st-skipped { background: rgba(126, 184, 214, 0.14); color: var(--text-muted); border: 1px solid rgba(126, 184, 214, 0.35); }
+  .tape-table-wrap {
+    overflow-y: auto;
+    padding: 0 8px 4px 10px;
+    border-right: 1px solid rgba(0, 246, 255, 0.2);
+  }
+  table.sig-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10.5px;
+  }
+  .sig-table th {
+    position: sticky;
+    top: 0;
+    background: rgba(5, 10, 26, 0.96);
+    color: var(--text-muted);
+    font-size: 9px;
+    letter-spacing: 1.2px;
+    text-align: left;
+    padding: 4px 6px;
+    border-bottom: 1px solid rgba(0, 246, 255, 0.25);
+  }
+  .sig-table td {
+    padding: 3.5px 6px;
+    border-bottom: 1px solid rgba(0, 246, 255, 0.08);
+    white-space: nowrap;
+  }
+  .sig-table tr.new-row {
+    animation: rowFlash 1.4s ease-out;
+  }
+  .lane-tag {
+    font-size: 9px;
+    font-weight: 800;
+    padding: 1px 5px;
+    letter-spacing: 0.8px;
+  }
+  .lane-perp { background: rgba(0, 246, 255, 0.16); color: var(--cyan); border: 1px solid rgba(0, 246, 255, 0.45); }
+  .lane-meme { background: rgba(255, 31, 143, 0.2); color: var(--pink-soft); border: 1px solid rgba(255, 31, 143, 0.5); }
+
+  .verdict-pass {
+    font-weight: 900;
+    color: var(--white-neon);
+    background: rgba(0, 246, 255, 0.28);
+    border: 1px solid var(--cyan);
+    padding: 1px 6px;
+    text-shadow: 0 0 8px var(--cyan);
+  }
+  .verdict-block {
+    font-weight: 800;
+    color: var(--pink-soft);
+    background: rgba(255, 31, 143, 0.16);
+    border: 1px solid rgba(255, 31, 143, 0.5);
+    padding: 1px 6px;
+  }
+  .reason-cell {
+    max-width: 340px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #b7d7ea;
+  }
+
+  /* Block Reasons Mini Bar Chart */
+  .reasons-box {
+    padding: 5px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+  }
+  .reasons-title {
+    font-size: 9px;
+    letter-spacing: 1.4px;
+    color: var(--pink-soft);
+    font-weight: 800;
+    margin-bottom: 1px;
+  }
+  .reason-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .reason-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 9.5px;
+    color: var(--white-neon);
+  }
+  .reason-bar-bg {
+    height: 5px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+  .reason-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--pink), var(--cyan));
+    box-shadow: 0 0 8px var(--pink);
+  }
+
+  /* ==================== ROW 4: BOTTOM NEON TELEMETRY RIBBON ==================== */
+  .ribbon {
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 12px;
+    background: linear-gradient(90deg, rgba(0, 246, 255, 0.16), rgba(6, 10, 28, 0.94) 18%, rgba(6, 10, 28, 0.94) 82%, rgba(255, 31, 143, 0.18));
+    border: 1px solid rgba(0, 246, 255, 0.35);
+    overflow: hidden;
+    font-size: 10px;
+    letter-spacing: 1px;
+  }
+  .ribbon-tag {
+    flex-shrink: 0;
+    font-family: var(--font-display);
+    font-size: 9.5px;
+    font-weight: 900;
+    color: var(--white-neon);
+    text-shadow: 0 0 8px var(--cyan);
+    padding-right: 10px;
+    border-right: 1px solid rgba(0, 246, 255, 0.4);
+  }
+  .ribbon-marquee {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .ribbon-track {
+    display: inline-block;
+    padding-left: 100%;
+    animation: marqueeScroll 36s linear infinite;
+    color: var(--cyan-soft);
+  }
+  .ribbon-track b { color: var(--white-neon); }
+  .ribbon-track .sep { color: var(--pink); margin: 0 14px; }
+
+  /* Toast notification */
+  #toast {
+    position: fixed;
+    top: 78px;
+    right: 18px;
+    z-index: 60;
+    padding: 8px 14px;
+    font-family: var(--font-display);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 1.2px;
+    color: var(--white-neon);
+    background: rgba(6, 12, 34, 0.95);
+    border: 1px solid var(--cyan);
+    box-shadow: 0 0 20px rgba(0, 246, 255, 0.65);
+    opacity: 0;
+    transform: translateY(-8px);
+    transition: all 0.2s ease;
+    pointer-events: none;
+  }
+  #toast.show { opacity: 1; transform: translateY(0); }
+  #toast.pink { border-color: var(--pink); box-shadow: 0 0 22px rgba(255, 31, 143, 0.75); }
+
+  /* Custom thin neon scrollbars */
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: rgba(0, 246, 255, 0.04); }
+  ::-webkit-scrollbar-thumb { background: rgba(0, 246, 255, 0.4); }
+
+  @keyframes pulsePink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.62; }
+  }
+  @keyframes rowFlash {
+    0% { background: rgba(0, 246, 255, 0.32); }
+    100% { background: transparent; }
+  }
+  @keyframes marqueeScroll {
+    0% { transform: translateX(0); }
+    100% { transform: translateX(-100%); }
+  }
+</style>
+</head>
+<body>
+<canvas id="bgCanvas"></canvas>
+<canvas id="fxCanvas"></canvas>
+<div class="crt-overlay"></div>
+<div id="toast"></div>
+
+<div class="hud-shell">
+  <!-- ROW 1: TOP COMMAND HEADER -->
+  <header class="hud-panel top-bar">
+    <div class="brand-block">
+      <div class="brand-hex">G3</div>
+      <div>
+        <div class="brand-title">GROKSON <span>// NODE-03</span></div>
+        <div class="brand-sub">
+          <span id="modeBadge" class="badge badge-paper">PAPER</span>
+          <span id="daemonBadge" class="badge badge-ok">DAEMON ONLINE</span>
+          <span id="feedBadge" class="badge badge-ok">HL LIVE</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hero-metrics">
+      <div class="metric-box">
+        <div class="metric-lbl">LIVE EQUITY (MTM)</div>
+        <div id="equityVal" class="metric-val">$10,000.00</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-lbl">DAILY P&amp;L</div>
+        <div id="dailyPnlVal" class="metric-val">$0.00</div>
+        <div id="dailyPnlSub" class="metric-sub">0.00% | UNRL $0.00</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-lbl">OPEN RISK</div>
+        <div id="riskVal" class="metric-val sm">0.00% / 0.75%</div>
+        <div id="riskSub" class="metric-sub">PEAK 0.00%</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-lbl">CLOCK DRIFT</div>
+        <div id="driftVal" class="metric-val sm">0.00s</div>
+        <div id="cycleSub" class="metric-sub">CYCLES: 0</div>
+      </div>
+    </div>
+
+    <div class="controls-block">
+      <div class="clock-readout">
+        <div id="cetClock" class="clock-time">--:--:--</div>
+        <div class="clock-zone">EUROPE / BERLIN CET</div>
+      </div>
+      <button id="btnPause" class="hud-btn" title="Pause all lanes (stops stay armed)">PAUSE ALL</button>
+      <button id="btnResume" class="hud-btn" title="Resume all lanes">RESUME</button>
+      <button id="btnKill" class="hud-btn btn-kill" title="2-click safety armed kill switch">KILL SWITCH</button>
+    </div>
+  </header>
+
+  <!-- ROW 2: CENTER TACTICAL COMMAND CORE -->
+  <main class="main-grid">
+    <!-- LEFT COLUMN: OSCILLOSCOPE + ACTIVE POSITIONS -->
+    <section class="col-stack">
+      <div class="hud-panel eq-panel">
+        <div class="panel-hdr">
+          <div class="panel-title"><span class="dot"></span>LIVE EQUITY OSCILLOSCOPE</div>
+          <div id="eqMeta" class="panel-meta">MTM STREAM // 2S POLL</div>
+        </div>
+        <div class="eq-canvas-wrap">
+          <canvas id="eqCanvas"></canvas>
+          <div id="eqLiveTag" class="eq-overlay-tag">START $10,000.00</div>
+        </div>
+      </div>
+
+      <div class="hud-panel pos-panel">
+        <div class="panel-hdr">
+          <div class="panel-title"><span class="dot pink"></span>ACTIVE POSITIONS // TACTICAL LOCK-ON</div>
+          <div id="posMeta" class="panel-meta">0 / 3 SLOTS ARMED</div>
+        </div>
+        <div id="posList" class="pos-list"></div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: 8-AGENT NEURAL RADAR + SOLANA 20s MEME TELEMETRY -->
+    <section class="col-stack">
+      <div class="hud-panel radar-panel">
+        <div class="panel-hdr">
+          <div class="panel-title"><span class="dot"></span>8-AGENT NEURAL RADAR // HEX-CORE</div>
+          <div id="radarMeta" class="panel-meta">8/8 HEARTBEATS</div>
+        </div>
+        <div class="radar-wrap">
+          <canvas id="radarCanvas"></canvas>
+        </div>
+        <div id="breakersStrip" class="breakers-strip"></div>
+      </div>
+
+      <div class="hud-panel pink-accent meme-panel">
+        <div class="panel-hdr">
+          <div class="panel-title"><span class="dot pink"></span>SOLANA 20S MEME TRIPWIRE &amp; DISCOVERY</div>
+          <div id="heliusMeta" class="panel-meta">HELIUS RPC: ONLINE</div>
+        </div>
+        <div class="meme-body">
+          <div class="meme-stats-row">
+            <div class="m-stat">
+              <div id="memeScans" class="m-stat-val">0</div>
+              <div class="m-stat-lbl">POOL SCANS</div>
+            </div>
+            <div class="m-stat">
+              <div id="memeUnique" class="m-stat-val">0</div>
+              <div class="m-stat-lbl">UNIQUE MINTS</div>
+            </div>
+            <div class="m-stat pink">
+              <div id="memeRug" class="m-stat-val">0</div>
+              <div class="m-stat-lbl">RUG / LIQ BLK</div>
+            </div>
+            <div class="m-stat">
+              <div id="memeBrk" class="m-stat-val">0</div>
+              <div class="m-stat-lbl">NO BREAKOUT</div>
+            </div>
+          </div>
+          <div class="tripwire-grid">
+            <div class="tw-box">
+              <div class="tw-name">DEV_SOLD</div>
+              <div id="twDev" class="tw-cnt">0</div>
+              <div id="twDevThr" class="tw-thr">ARM &ge;15%</div>
+            </div>
+            <div class="tw-box">
+              <div class="tw-name">HOLDERS_EXIT</div>
+              <div id="twHold" class="tw-cnt">0</div>
+              <div id="twHoldThr" class="tw-thr">PEEL &ge;20%</div>
+            </div>
+            <div class="tw-box">
+              <div class="tw-name">LP_PULLED</div>
+              <div id="twLp" class="tw-cnt">0</div>
+              <div id="twLpThr" class="tw-thr">DROP &ge;30%</div>
+            </div>
+            <div class="tw-box">
+              <div class="tw-name">POOL_GONE</div>
+              <div id="twGone" class="tw-cnt">0</div>
+              <div class="tw-thr">20S WATCH</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ROW 3: LIVE SIGNAL & GATE TAPE + COPY SIGNALS -->
+  <div class="bottom-grid">
+    <section class="hud-panel tape-panel">
+      <div class="panel-hdr">
+        <div class="panel-title"><span class="dot"></span>LIVE SIGNAL &amp; GATE TAPE</div>
+        <div id="tapeMeta" class="panel-meta">0 SIGNALS LOGGED</div>
+      </div>
+      <div class="tape-body">
+        <div class="tape-table-wrap">
+          <table class="sig-table">
+            <thead>
+              <tr>
+                <th>TIME (CET)</th>
+                <th>LANE</th>
+                <th>SYMBOL</th>
+                <th>PRICE</th>
+                <th>REL VOL</th>
+                <th>VERDICT</th>
+                <th>FIRST-FAIL / GATE REASON</th>
+              </tr>
+            </thead>
+            <tbody id="sigTbody"></tbody>
+          </table>
+        </div>
+        <div class="reasons-box">
+          <div class="reasons-title">TOP GATE BLOCK REASONS</div>
+          <div id="reasonsList"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="hud-panel pink-accent copy-panel">
+      <div class="panel-hdr">
+        <div class="panel-title"><span class="dot pink"></span>COPY SIGNALS // SMART WALLET FEED</div>
+        <div id="copyMeta" class="panel-meta">0 WALLETS | POLL -- | KOL -- | 0 DET</div>
+      </div>
+      <div class="copy-body">
+        <table class="sig-table">
+          <thead>
+            <tr>
+              <th>TOKEN</th>
+              <th>WALLETS</th>
+              <th>MODE</th>
+              <th>STATUS</th>
+              <th>REASON</th>
+            </tr>
+          </thead>
+          <tbody id="copyTbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- ROW 4: BOTTOM NEON TELEMETRY RIBBON -->
+  <footer class="ribbon">
+    <div class="ribbon-tag">LIVE STREAM //</div>
+    <div class="ribbon-marquee">
+      <div id="ribbonTrack" class="ribbon-track">INITIALIZING GROKSON NODE-03 TELEMETRY LINK...</div>
+    </div>
+  </footer>
+</div>
+
+<script>
+(() => {
+  // ==================== STATE & LIVE TELEMETRY ====================
+  let liveState = null;
+  let lastSignalId = 0;
+  let lastCycleCount = -1;
+  let lastUnrealized = null;
+  let liveEqTicks = []; // rolling live MTM ticks
+  let killArmTimer = null;
+  let killArmed = false;
+
+  const $ = (id) => document.getElementById(id);
+
+  function fmtUsd(v, signed = false) {
+    const n = Number(v || 0);
+    const abs = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (signed) return (n >= 0 ? "+$" : "-$") + abs;
+    return (n < 0 ? "-$" : "$") + abs;
+  }
+
+  function fmtPx(v) {
+    const n = Number(v || 0);
+    if (n === 0) return "0.00";
+    if (n >= 1000) return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (n >= 1) return n.toFixed(4);
+    if (n >= 0.001) return n.toFixed(6);
+    return n.toExponential(3);
+  }
+
+  function fmtCetTime(tsSec) {
+    if (!tsSec) return "--:--:--";
+    try {
+      return new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Europe/Berlin",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      }).format(new Date(tsSec * 1000));
+    } catch {
+      return new Date(tsSec * 1000).toTimeString().slice(0, 8);
+    }
+  }
+
+  function showToast(msg, isPink = false) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.className = "show" + (isPink ? " pink" : "");
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => { t.className = ""; }, 3200);
+  }
+
+  // ==================== 1. FULL-BLEED 3D SYNTHWAVE HORIZON GRID ====================
+  const bgCanvas = $("bgCanvas");
+  const bgCtx = bgCanvas.getContext("2d");
+  const stars = Array.from({ length: 95 }, () => ({
+    x: Math.random(),
+    y: Math.random() * 0.52,
+    r: Math.random() * 1.6 + 0.4,
+    phase: Math.random() * Math.PI * 2,
+    pink: Math.random() < 0.25,
+  }));
+
+  function resizeCanvases() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (const c of [bgCanvas, fxCanvas]) {
+      c.width = Math.floor(window.innerWidth * dpr);
+      c.height = Math.floor(window.innerHeight * dpr);
+      c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    for (const id of ["eqCanvas", "radarCanvas"]) {
+      const el = $(id);
+      const rect = el.getBoundingClientRect();
+      el.width = Math.max(10, Math.floor(rect.width * dpr));
+      el.height = Math.max(10, Math.floor(rect.height * dpr));
+      el.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+  }
+
+  function drawSynthwaveBg(t) {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const horizon = h * 0.54;
+
+    // Deep midnight sky gradient
+    const sky = bgCtx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#020510");
+    sky.addColorStop(0.45, "#060b22");
+    sky.addColorStop(0.54, "#15072b");
+    sky.addColorStop(0.62, "#050a1e");
+    sky.addColorStop(1, "#02040d");
+    bgCtx.fillStyle = sky;
+    bgCtx.fillRect(0, 0, w, h);
+
+    // Volumetric horizon glow (cyan + electric pink)
+    const glowPink = bgCtx.createRadialGradient(w * 0.5, horizon, 10, w * 0.5, horizon, w * 0.48);
+    glowPink.addColorStop(0, "rgba(255, 31, 143, 0.28)");
+    glowPink.addColorStop(0.4, "rgba(0, 246, 255, 0.12)");
+    glowPink.addColorStop(1, "transparent");
+    bgCtx.fillStyle = glowPink;
+    bgCtx.fillRect(0, horizon - h * 0.35, w, h * 0.55);
+
+    // Twinkling starfield
+    for (const s of stars) {
+      const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * 0.0018 + s.phase));
+      bgCtx.fillStyle = s.pink ? `rgba(255, 79, 216, ${a})` : `rgba(245, 252, 255, ${a})`;
+      bgCtx.beginPath();
+      bgCtx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
+      bgCtx.fill();
+    }
+
+    // Horizon laser line
+    const hLine = bgCtx.createLinearGradient(0, horizon, w, horizon);
+    hLine.addColorStop(0, "transparent");
+    hLine.addColorStop(0.25, "rgba(0, 246, 255, 0.65)");
+    hLine.addColorStop(0.5, "rgba(255, 79, 216, 0.95)");
+    hLine.addColorStop(0.75, "rgba(0, 246, 255, 0.65)");
+    hLine.addColorStop(1, "transparent");
+    bgCtx.strokeStyle = hLine;
+    bgCtx.lineWidth = 1.6;
+    bgCtx.beginPath();
+    bgCtx.moveTo(0, horizon);
+    bgCtx.lineTo(w, horizon);
+    bgCtx.stroke();
+
+    // 3D Perspective Grid rushing toward viewer
+    bgCtx.save();
+    bgCtx.beginPath();
+    bgCtx.rect(0, horizon, w, h - horizon);
+    bgCtx.clip();
+
+    const cx = w * 0.5;
+    const gridH = h - horizon;
+
+    // Perspective vertical rays
+    bgCtx.strokeStyle = "rgba(0, 246, 255, 0.17)";
+    bgCtx.lineWidth = 1;
+    for (let i = -14; i <= 14; i++) {
+      const bx = cx + i * (w * 0.11);
+      bgCtx.beginPath();
+      bgCtx.moveTo(cx + i * 18, horizon);
+      bgCtx.lineTo(bx, h);
+      bgCtx.stroke();
+    }
+
+    // Moving horizontal depth lines
+    const speed = (t * 0.00028) % 1;
+    for (let i = 0; i < 16; i++) {
+      const p = (i + speed) / 16;
+      const y = horizon + Math.pow(p, 2.35) * gridH;
+      const alpha = 0.08 + p * 0.32;
+      bgCtx.strokeStyle = i % 3 === 0 ? `rgba(255, 31, 143, ${alpha * 0.9})` : `rgba(0, 246, 255, ${alpha})`;
+      bgCtx.lineWidth = 0.8 + p * 0.9;
+      bgCtx.beginPath();
+      bgCtx.moveTo(0, y);
+      bgCtx.lineTo(w, y);
+      bgCtx.stroke();
+    }
+    bgCtx.restore();
+  }
+
+  // ==================== 2. EXPLOSIVE ACTION FX OVERLAY ====================
+  const fxCanvas = $("fxCanvas");
+  const fxCtx = fxCanvas.getContext("2d");
+  const shockwaves = [];
+  const sparks = [];
+  const sweeps = [];
+
+  function triggerExplosion(x, y, color = "#00f6ff", intensity = 1.0) {
+    shockwaves.push({ x, y, r: 8, maxR: 170 * intensity, alpha: 0.9, color });
+    if (intensity > 0.8) {
+      shockwaves.push({ x, y, r: 4, maxR: 110 * intensity, alpha: 0.85, color: "#f5fcff" });
+    }
+    const count = Math.floor(18 * intensity);
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (1.8 + Math.random() * 4.8) * intensity;
+      sparks.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        life: 1.0,
+        decay: 0.02 + Math.random() * 0.025,
+        size: 1.5 + Math.random() * 2.2,
+        color: i % 3 === 0 ? "#f5fcff" : (i % 2 === 0 ? color : "#ff1f8f"),
+      });
+    }
+  }
+
+  function triggerLaserSweep(color = "#00f6ff") {
+    sweeps.push({ y: 0, speed: 12, alpha: 0.55, color });
+  }
+
+  function drawFx() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    fxCtx.clearRect(0, 0, w, h);
+
+    // Shockwave rings
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+      const sw = shockwaves[i];
+      sw.r += (sw.maxR - sw.r) * 0.11 + 2.2;
+      sw.alpha *= 0.92;
+      if (sw.alpha < 0.02 || sw.r >= sw.maxR) {
+        shockwaves.splice(i, 1);
+        continue;
+      }
+      fxCtx.save();
+      fxCtx.globalAlpha = sw.alpha;
+      fxCtx.strokeStyle = sw.color;
+      fxCtx.lineWidth = 2.2;
+      fxCtx.shadowColor = sw.color;
+      fxCtx.shadowBlur = 14;
+      fxCtx.beginPath();
+      fxCtx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+      fxCtx.stroke();
+      fxCtx.restore();
+    }
+
+    // Sparks
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      p.life -= p.decay;
+      if (p.life <= 0) {
+        sparks.splice(i, 1);
+        continue;
+      }
+      fxCtx.save();
+      fxCtx.globalAlpha = p.life;
+      fxCtx.fillStyle = p.color;
+      fxCtx.shadowColor = p.color;
+      fxCtx.shadowBlur = 10;
+      fxCtx.beginPath();
+      fxCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      fxCtx.fill();
+      fxCtx.restore();
+    }
+
+    // Laser scan sweeps
+    for (let i = sweeps.length - 1; i >= 0; i--) {
+      const s = sweeps[i];
+      s.y += s.speed;
+      s.alpha *= 0.975;
+      if (s.y > h || s.alpha < 0.02) {
+        sweeps.splice(i, 1);
+        continue;
+      }
+      const grad = fxCtx.createLinearGradient(0, s.y - 26, 0, s.y + 4);
+      grad.addColorStop(0, "transparent");
+      grad.addColorStop(0.85, s.color);
+      grad.addColorStop(1, "#f5fcff");
+      fxCtx.save();
+      fxCtx.globalAlpha = s.alpha;
+      fxCtx.fillStyle = grad;
+      fxCtx.fillRect(0, s.y - 26, w, 30);
+      fxCtx.restore();
+    }
+  }
+
+  // ==================== 3. LIVE EQUITY OSCILLOSCOPE ====================
+  function drawEquityOscilloscope(t) {
+    const c = $("eqCanvas");
+    const ctx = c.getContext("2d");
+    const rect = c.getBoundingClientRect();
+    const w = rect.width;
+    const h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const padL = 56, padR = 16, padT = 14, padB = 22;
+    const plotW = Math.max(10, w - padL - padR);
+    const plotH = Math.max(10, h - padT - padB);
+
+    // Combine DB historical curve + live MTM ticks
+    const baseCurve = (liveState && liveState.equity_curve) ? liveState.equity_curve.slice(0, -1) : [];
+    const pts = baseCurve.concat(liveEqTicks.length ? liveEqTicks : (liveState ? [{ ts: liveState.ts, equity: liveState.equity }] : []));
+    if (pts.length < 2) {
+      const eq = liveState ? liveState.equity : 10000;
+      pts.push({ ts: Date.now() / 1000 - 60, equity: eq });
+      pts.push({ ts: Date.now() / 1000, equity: eq });
+    }
+
+    let minY = Math.min(...pts.map(p => p.equity));
+    let maxY = Math.max(...pts.map(p => p.equity));
+    const startEq = liveState ? liveState.start_equity : 10000;
+    minY = Math.min(minY, startEq);
+    maxY = Math.max(maxY, startEq);
+    const padY = Math.max(2.5, (maxY - minY) * 0.25);
+    minY -= padY;
+    maxY += padY;
+
+    const toX = (idx) => padL + (idx / Math.max(1, pts.length - 1)) * plotW;
+    const toY = (val) => padT + (1 - (val - minY) / Math.max(0.01, maxY - minY)) * plotH;
+
+    // Gridlines
+    ctx.strokeStyle = "rgba(0, 246, 255, 0.13)";
+    ctx.lineWidth = 1;
+    ctx.font = "9.5px " + getComputedStyle(document.body).fontFamily;
+    ctx.fillStyle = "#7eb8d6";
+    for (let i = 0; i <= 4; i++) {
+      const frac = i / 4;
+      const y = padT + frac * plotH;
+      const val = maxY - frac * (maxY - minY);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(w - padR, y);
+      ctx.stroke();
+      ctx.fillText("$" + val.toFixed(1), 4, y + 3);
+    }
+
+    // Start equity baseline dashed
+    const baseY = toY(startEq);
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = "rgba(245, 252, 255, 0.35)";
+    ctx.beginPath();
+    ctx.moveTo(padL, baseY);
+    ctx.lineTo(w - padR, baseY);
+    ctx.stroke();
+    ctx.restore();
+
+    // Gradient area fill
+    const lastEq = pts[pts.length - 1].equity;
+    const isUp = lastEq >= startEq;
+    const areaGrad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+    if (isUp) {
+      areaGrad.addColorStop(0, "rgba(0, 246, 255, 0.34)");
+      areaGrad.addColorStop(0.7, "rgba(0, 246, 255, 0.06)");
+      areaGrad.addColorStop(1, "transparent");
+    } else {
+      areaGrad.addColorStop(0, "rgba(255, 31, 143, 0.32)");
+      areaGrad.addColorStop(0.7, "rgba(0, 246, 255, 0.08)");
+      areaGrad.addColorStop(1, "transparent");
+    }
+
+    ctx.beginPath();
+    pts.forEach((p, idx) => {
+      const x = toX(idx);
+      const y = toY(p.equity);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.lineTo(toX(pts.length - 1), padT + plotH);
+    ctx.lineTo(toX(0), padT + plotH);
+    ctx.closePath();
+    ctx.fillStyle = areaGrad;
+    ctx.fill();
+
+    // Glowing neon stroke
+    const lineGrad = ctx.createLinearGradient(padL, 0, w - padR, 0);
+    lineGrad.addColorStop(0, "#00f6ff");
+    lineGrad.addColorStop(0.65, isUp ? "#0aefff" : "#ff4fd8");
+    lineGrad.addColorStop(1, "#f5fcff");
+
+    ctx.save();
+    ctx.strokeStyle = lineGrad;
+    ctx.lineWidth = 2.4;
+    ctx.shadowColor = isUp ? "#00f6ff" : "#ff1f8f";
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    pts.forEach((p, idx) => {
+      const x = toX(idx);
+      const y = toY(p.equity);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.restore();
+
+    // Pulsing neon-white live tip
+    const tipX = toX(pts.length - 1);
+    const tipY = toY(lastEq);
+    const pulse = 4 + 3 * Math.sin(t * 0.008);
+    ctx.save();
+    ctx.strokeStyle = isUp ? "#00f6ff" : "#ff1f8f";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, pulse + 3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#f5fcff";
+    ctx.shadowColor = "#f5fcff";
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // X-axis time labels
+    ctx.fillStyle = "#7eb8d6";
+    ctx.fillText(fmtCetTime(pts[0].ts), padL, h - 5);
+    ctx.fillText(fmtCetTime(pts[pts.length - 1].ts) + " CET", w - padR - 74, h - 5);
+  }
+
+  // ==================== 4. HOLOGRAPHIC 8-AGENT NEURAL RADAR ====================
+  function drawAgentRadar(t) {
+    const c = $("radarCanvas");
+    const ctx = c.getContext("2d");
+    const rect = c.getBoundingClientRect();
+    const w = rect.width;
+    const h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const maxR = Math.min(w, h) * 0.39;
+
+    // Concentric rings
+    for (const frac of [0.38, 0.7, 1.0]) {
+      ctx.strokeStyle = frac === 1.0 ? "rgba(0, 246, 255, 0.35)" : "rgba(0, 246, 255, 0.16)";
+      ctx.lineWidth = frac === 1.0 ? 1.3 : 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Rotating targeting ticks
+    const sweepAng = (t * 0.0014) % (Math.PI * 2);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(sweepAng);
+    // Sweeping radar cone
+    const cone = ctx.createRadialGradient(0, 0, 6, 0, 0, maxR);
+    cone.addColorStop(0, "rgba(0, 246, 255, 0.30)");
+    cone.addColorStop(1, "rgba(0, 246, 255, 0.0)");
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, maxR, -0.42, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Leading laser edge
+    ctx.strokeStyle = "#00f6ff";
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = "#00f6ff";
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(maxR, 0);
+    ctx.stroke();
+    ctx.restore();
+
+    const agents = (liveState && liveState.agents) ? liveState.agents : [];
+    const killed = liveState && liveState.kill_switch;
+
+    // Draw 8 orbital agent nodes + animated data beams to Governor core
+    agents.forEach((ag, i) => {
+      const ang = (i / 8) * Math.PI * 2 - Math.PI / 2;
+      const nx = cx + Math.cos(ang) * maxR;
+      const ny = cy + Math.sin(ang) * maxR;
+      const ok = ag.status === "OK" && ag.age_s < 1200;
+      const nodeColor = ok ? "#00f6ff" : "#ff1f8f";
+
+      // Static beam
+      ctx.strokeStyle = ok ? "rgba(0, 246, 255, 0.22)" : "rgba(255, 31, 143, 0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(nx, ny);
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+
+      // Animated data packet shooting from agent to core
+      const pkt = ((t * 0.0009) + i * 0.13) % 1;
+      const px = nx + (cx - nx) * pkt;
+      const py = ny + (cy - ny) * pkt;
+      ctx.save();
+      ctx.fillStyle = i % 2 === 0 ? "#f5fcff" : "#ff4fd8";
+      ctx.shadowColor = nodeColor;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Node glow circle
+      const pulse = 1 + 0.22 * Math.sin(t * 0.006 + i);
+      ctx.save();
+      ctx.fillStyle = "rgba(4, 10, 26, 0.92)";
+      ctx.strokeStyle = nodeColor;
+      ctx.lineWidth = 2;
+      ctx.shadowColor = nodeColor;
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(nx, ny, 9.5 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner neon-white core
+      ctx.fillStyle = "#f5fcff";
+      ctx.beginPath();
+      ctx.arc(nx, ny, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Label positioned cleanly outside ring
+      const lx = cx + Math.cos(ang) * (maxR + 25);
+      const ly = cy + Math.sin(ang) * (maxR + 18);
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "800 9.5px " + getComputedStyle(document.body).fontFamily;
+      ctx.fillStyle = "#f5fcff";
+      ctx.shadowColor = nodeColor;
+      ctx.shadowBlur = 6;
+      ctx.fillText(ag.label, lx, ly - 4);
+      ctx.font = "700 8.5px " + getComputedStyle(document.body).fontFamily;
+      ctx.fillStyle = ok ? "#0aefff" : "#ff4fd8";
+      const ageTxt = ag.age_s < 60 ? Math.round(ag.age_s) + "s" : Math.round(ag.age_s / 60) + "m";
+      ctx.fillText(ageTxt, lx, ly + 7);
+      ctx.restore();
+    });
+
+    // Central Risk Governor Hex-Core
+    const hexR = 26;
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 - Math.PI / 6;
+      const hx = cx + Math.cos(a) * hexR;
+      const hy = cy + Math.sin(a) * hexR;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.fillStyle = killed ? "rgba(255, 31, 143, 0.35)" : "rgba(0, 246, 255, 0.18)";
+    ctx.strokeStyle = killed ? "#ff1f8f" : "#00f6ff";
+    ctx.lineWidth = 2.2;
+    ctx.shadowColor = killed ? "#ff1f8f" : "#00f6ff";
+    ctx.shadowBlur = 18;
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#f5fcff";
+    ctx.font = "900 9px " + getComputedStyle(document.body).fontFamily;
+    ctx.fillText(killed ? "KILLED" : "GOV", cx, cy - 5);
+    const okCnt = agents.filter(a => a.status === "OK").length;
+    ctx.fillStyle = killed ? "#ff4fd8" : "#00f6ff";
+    ctx.font = "800 10px " + getComputedStyle(document.body).fontFamily;
+    ctx.fillText(okCnt + "/8", cx, cy + 7);
+    ctx.restore();
+  }
+
+  // ==================== 5. DOM RENDERING FROM LIVE /api/state ====================
+  function renderState(st) {
+    // Header badges
+    const mb = $("modeBadge");
+    mb.textContent = st.mode || "PAPER";
+    mb.className = "badge " + (st.mode === "LIVE" ? "badge-live" : "badge-paper");
+
+    const db = $("daemonBadge");
+    if (st.kill_switch) {
+      db.textContent = "KILL ENGAGED";
+      db.className = "badge badge-warn";
+    } else if (st.lanes_paused && st.lanes_paused.perp && st.lanes_paused.meme) {
+      db.textContent = "LANES PAUSED";
+      db.className = "badge badge-warn";
+    } else {
+      db.textContent = "DAEMON " + (st.daemon_status || "ONLINE");
+      db.className = "badge badge-ok";
+    }
+
+    const fb = $("feedBadge");
+    fb.textContent = st.hl_feed_ok ? "HL LIVE " + st.hl_feed_age_s.toFixed(0) + "S" : "HL CACHE";
+    fb.className = "badge " + (st.hl_feed_ok ? "badge-ok" : "badge-warn");
+
+    // Hero numbers
+    $("equityVal").textContent = fmtUsd(st.equity);
+    const dp = $("dailyPnlVal");
+    dp.textContent = fmtUsd(st.daily_pnl, true);
+    dp.className = "metric-val " + (st.daily_pnl >= 0 ? "pos" : "neg");
+    $("dailyPnlSub").textContent =
+      (st.daily_pnl_pct >= 0 ? "+" : "") + st.daily_pnl_pct.toFixed(2) + "% | UNRL " + fmtUsd(st.unrealized_pnl, true);
+
+    $("riskVal").textContent = st.open_risk_pct.toFixed(2) + "% / " + st.total_open_risk_cap_pct.toFixed(2) + "%";
+    $("riskSub").textContent = "PEAK " + st.peak_open_risk_pct.toFixed(2) + "% | MAX " + st.open_positions_max;
+
+    $("driftVal").textContent = st.clock_drift_s.toFixed(2) + "s";
+    $("cycleSub").textContent = "CYCLES: " + st.scan_cycles_completed + " | SIGS: " + st.signals_logged;
+
+    $("eqLiveTag").textContent = "LIVE " + fmtUsd(st.equity) + " (" + fmtUsd(st.daily_pnl, true) + ")";
+
+    // Pause / Resume / Kill button states
+    const allPaused = st.lanes_paused && st.lanes_paused.perp && st.lanes_paused.spot && st.lanes_paused.meme;
+    $("btnPause").classList.toggle("active-state", !!allPaused);
+    $("btnResume").classList.toggle("active-state", !allPaused && !st.kill_switch);
+    if (!killArmed) {
+      $("btnKill").textContent = st.kill_switch ? "CLEAR KILL" : "KILL SWITCH";
+      $("btnKill").classList.toggle("armed", !!st.kill_switch);
+    }
+
+    // Active Positions Cards
+    const pos = st.positions || [];
+    $("posMeta").textContent = pos.length + " / " + st.open_positions_max + " SLOTS ARMED";
+    const posList = $("posList");
+    if (!pos.length) {
+      posList.innerHTML = `
+        <div class="pos-card" style="text-align:center; padding: 26px 12px;">
+          <div style="font-family:var(--font-display); font-size:13px; letter-spacing:2px; color:var(--cyan); text-shadow:0 0 10px var(--cyan);">
+            NO OPEN POSITIONS // TACTICAL SCANNER ARMED
+          </div>
+          <div style="font-size:10px; color:var(--text-muted); margin-top:6px;">
+            WAITING FOR 5M BREAKOUT + COST GATE + RISK GOVERNOR APPROVAL
+          </div>
+        </div>`;
+    } else {
+      posList.innerHTML = pos.map(p => {
+        const isPos = p.unrealized_pnl >= 0;
+        const cls = isPos ? "pos" : "neg";
+        return `
+          <div class="pos-card ${isPos ? "" : "neg-card"}">
+            <div class="pos-top">
+              <div class="pos-id">
+                <span class="pos-side">${p.side}</span>
+                <span class="pos-sym">${p.symbol}</span>
+                ${p.copy_signal_wallets > 0 ? `<span class="copy-badge">[COPY x${p.copy_signal_wallets}]</span>` : ""}
+                <span class="pos-stop-badge">STOP ${p.stop_status}</span>
+                <span style="font-size:9.5px; color:var(--text-muted);">BARS ${p.bars_held}/${p.max_bars}</span>
+              </div>
+              <div class="pos-pnl-wrap">
+                <span class="pos-pnl ${cls}" style="color:var(--${isPos ? "cyan" : "pink-soft"}); text-shadow:0 0 10px var(--${isPos ? "cyan" : "pink"});">
+                  ${fmtUsd(p.unrealized_pnl, true)}
+                </span>
+                <span class="pos-r ${cls}">${p.r_multiple >= 0 ? "+" : ""}${p.r_multiple.toFixed(2)}R</span>
+              </div>
+            </div>
+            <div class="pos-prices">
+              <span>ENTRY <b>${fmtPx(p.entry_price)}</b></span>
+              <span>MARK <b>${fmtPx(p.mark_price)}</b> ${p.mark_live ? "<span style='color:var(--cyan)'>●</span>" : ""}</span>
+              <span>QTY <b>${p.qty}</b></span>
+              <span>NOTIONAL <b>${fmtUsd(p.notional_usd)}</b></span>
+              <span>LEV <b>${(p.applied_leverage ?? 0).toFixed(2)}x (${Math.round(p.margin_leverage ?? 1)}x)</b></span>
+              <span>RISK <b>${fmtUsd(p.risk_usd)}</b></span>
+            </div>
+            <div class="range-track">
+              <div class="range-entry-mark" style="left:${p.entry_pct}%"></div>
+              <div class="range-cursor ${cls}" style="left:${p.progress_pct}%"></div>
+            </div>
+            <div class="range-labels">
+              <span class="lbl-stop">STOP ${fmtPx(p.stop_price)} (-1R)</span>
+              <span class="lbl-entry">ENTRY ${fmtPx(p.entry_price)}</span>
+              <span class="lbl-target">TARGET ${fmtPx(p.target_price)} (+2R)</span>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    // Circuit breakers
+    const brks = st.circuit_breakers || [];
+    const activeBrks = brks.filter(b => b.active).length;
+    const okAgents = (st.agents || []).filter(a => a.status === "OK").length;
+    $("radarMeta").textContent = okAgents + "/8 ONLINE | " + (activeBrks ? activeBrks + " BREAKER TRIPPED" : "8/8 BREAKERS CLEAR");
+    $("breakersStrip").innerHTML = brks.map(b =>
+      `<div class="brk-chip ${b.active ? "tripped" : ""}">${b.label}: ${b.active ? "TRIP" : "OK"}</div>`
+    ).join("");
+
+    // Solana 20s Meme Telemetry
+    const mt = st.meme_tripwires || {};
+    $("heliusMeta").textContent = "HELIUS RPC: " + (mt.helius_rpc_status || "ONLINE");
+    $("memeScans").textContent = mt.total_scans ?? 0;
+    $("memeUnique").textContent = mt.unique_mints ?? 0;
+    $("memeRug").textContent = (mt.rug_blocks || 0) + (mt.liq_blocks || 0);
+    $("memeBrk").textContent = mt.breakout_blocks ?? 0;
+    const hits = mt.tripwire_hits || {};
+    $("twDev").textContent = hits.DEV_SOLD ?? 0;
+    $("twHold").textContent = hits.HOLDERS_EXIT ?? 0;
+    $("twLp").textContent = hits.LP_PULLED ?? 0;
+    $("twGone").textContent = hits.POOL_GONE ?? 0;
+    const thr = mt.thresholds || {};
+    if (thr.dev_sell_pct) $("twDevThr").textContent = "ARM >=" + thr.dev_sell_pct + "%";
+    if (thr.holders_peel_pct) $("twHoldThr").textContent = "PEEL >=" + thr.holders_peel_pct + "%";
+    if (thr.liq_drop_pct) $("twLpThr").textContent = "DROP >=" + thr.liq_drop_pct + "%";
+
+    // Signal Tape
+    const sigs = st.recent_signals || [];
+    $("tapeMeta").textContent = st.signals_logged + " SIGNALS LOGGED // LATEST 25";
+    const tbody = $("sigTbody");
+    tbody.innerHTML = sigs.map(s => {
+      const isNew = s.id > lastSignalId && lastSignalId > 0;
+      const laneCls = s.lane === "meme" ? "lane-meme" : "lane-perp";
+      const vCls = s.verdict === "PASS" ? "verdict-pass" : "verdict-block";
+      return `
+        <tr class="${isNew ? "new-row" : ""}">
+          <td style="color:var(--text-muted)">${fmtCetTime(s.ts)}</td>
+          <td><span class="lane-tag ${laneCls}">${s.lane.toUpperCase()}</span></td>
+          <td style="font-weight:800; color:var(--white-neon)">${s.symbol}${s.copy_signal_wallets > 0 ? `<span class="copy-badge">[COPY x${s.copy_signal_wallets}]</span>` : ""}</td>
+          <td>${fmtPx(s.close_price)}</td>
+          <td>${s.rel_vol.toFixed(2)}x</td>
+          <td><span class="${vCls}">${s.verdict}</span></td>
+          <td class="reason-cell" title="${s.reason.replace(/"/g, "&quot;")}">${s.reason}</td>
+        </tr>`;
+    }).join("");
+
+    // Top Block Reasons
+    const reasons = st.block_reasons || [];
+    const maxCnt = reasons.length ? reasons[0].count : 1;
+    $("reasonsList").innerHTML = reasons.slice(0, 5).map(r => {
+      const pct = Math.max(6, Math.round((r.count / maxCnt) * 100));
+      return `
+        <div class="reason-row">
+          <div class="reason-top"><span>${r.reason}</span><span style="color:var(--cyan)">${r.count}</span></div>
+          <div class="reason-bar-bg"><div class="reason-bar-fill" style="width:${pct}%"></div></div>
+        </div>`;
+    }).join("");
+
+    // Copy Signals Panel
+    const cs = st.copy_signals || {};
+    const nowSec = Date.now() / 1000;
+    const fmtAge = (ts) => {
+      if (!ts || ts <= 0) return "--";
+      const s = Math.max(0, Math.round(nowSec - ts));
+      if (s < 60) return s + "S";
+      if (s < 3600) return Math.round(s / 60) + "M";
+      return (s / 3600).toFixed(1) + "H";
+    };
+    const escHtml = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    $("copyMeta").textContent =
+      (cs.watched_wallets ?? 0) + " WALLETS | POLL " + fmtAge(cs.last_poll_ts) +
+      " | KOL " + fmtAge(cs.kolscan_last_refresh_ts) + " | " + (cs.total_detections ?? 0) + " DET";
+    const copyRows = cs.recent || [];
+    const copyTbody = $("copyTbody");
+    if (!copyRows.length) {
+      copyTbody.innerHTML = `<tr><td colspan="5" style="color:var(--text-muted); text-align:center; padding:14px 6px;">WATCHING ${cs.watched_wallets ?? 0} VETTED HUMAN WALLETS // NO FRESH BUYS IN WINDOW</td></tr>`;
+    } else {
+      copyTbody.innerHTML = copyRows.map(c => {
+        const tok = escHtml(c.symbol || (c.mint ? c.mint.slice(0, 6) : "???"));
+        const lbls = (c.labels || []).slice(0, 2).map(l => String(l).split(" (")[0].slice(0, 12)).join(", ");
+        const wTxt = "x" + (c.wallet_count || 1) + (lbls ? " " + escHtml(lbls) : "");
+        const isMulti = c.entry_mode === "multi_wallet";
+        const modeCls = isMulti ? "cs-mode-multi" : "cs-mode-single";
+        const modeLbl = isMulti ? "MULTI" : "1W+BRK";
+        const stUp = String(c.status || "WATCHING").toUpperCase();
+        const stCls = stUp === "EXECUTED" ? "cs-st-executed" : (stUp === "BLOCKED" ? "cs-st-blocked" : (stUp === "SKIPPED" ? "cs-st-skipped" : "cs-st-watching"));
+        const rsn = escHtml(c.reason || "--");
+        return `
+          <tr>
+            <td style="font-weight:800; color:var(--white-neon)" title="${escHtml(c.mint)}">${tok}</td>
+            <td style="color:var(--cyan-soft)" title="${escHtml((c.labels || []).join(', '))}">${wTxt}</td>
+            <td><span class="cs-mode ${modeCls}">${modeLbl}</span></td>
+            <td><span class="cs-st ${stCls}">${stUp}</span></td>
+            <td class="reason-cell" title="${rsn}">${rsn}</td>
+          </tr>`;
+      }).join("");
+    }
+
+    // Bottom Telemetry Ribbon
+    const evts = (st.recent_events || []).slice(0, 6).map(e =>
+      `<b>[${fmtCetTime(e.ts)} ${e.agent.toUpperCase()}]</b> ${e.event_type}: ${e.message}`
+    );
+    const laneStr = `LANES: PERP=${st.lanes_paused.perp ? "PAUSED" : "LIVE"} | SPOT=${st.lanes_paused.spot ? "PAUSED" : "LIVE"} | MEME=${st.lanes_paused.meme ? "PAUSED" : "LIVE"}`;
+    const ribbonItems = [
+      `<b>MODE: ${st.mode}</b>`,
+      laneStr,
+      `<b>EQUITY: ${fmtUsd(st.equity)}</b>`,
+      `SCAN CYCLES: ${st.scan_cycles_completed}`,
+      ...evts,
+    ];
+    $("ribbonTrack").innerHTML = ribbonItems.join('<span class="sep">◆</span>');
+  }
+
+  // ==================== 6. LIVE POLLING & ACTION TRIGGERS ====================
+  async function pollState() {
+    try {
+      const res = await fetch("/api/state", { cache: "no-store" });
+      if (!res.ok) return;
+      const st = await res.json();
+
+      // Append live MTM tick for oscilloscope
+      liveEqTicks.push({ ts: st.ts, equity: st.equity });
+      if (liveEqTicks.length > 50) liveEqTicks.shift();
+
+      // Explosive action FX on new signals, scan cycles, or P&L ticks
+      const newestSig = (st.recent_signals && st.recent_signals.length) ? st.recent_signals[0].id : 0;
+      if (lastSignalId > 0 && newestSig > lastSignalId) {
+        const passed = st.recent_signals[0].verdict === "PASS";
+        triggerExplosion(window.innerWidth * 0.35, window.innerHeight * 0.78, passed ? "#00f6ff" : "#ff1f8f", passed ? 1.35 : 0.85);
+        triggerLaserSweep(passed ? "#00f6ff" : "#ff1f8f");
+      }
+      if (lastCycleCount >= 0 && st.scan_cycles_completed > lastCycleCount) {
+        triggerExplosion(window.innerWidth * 0.72, window.innerHeight * 0.34, "#00f6ff", 1.2);
+        triggerLaserSweep("#00f6ff");
+      }
+      if (lastUnrealized !== null && Math.abs(st.unrealized_pnl - lastUnrealized) >= 0.35) {
+        const up = st.unrealized_pnl > lastUnrealized;
+        triggerExplosion(window.innerWidth * 0.28, window.innerHeight * 0.45, up ? "#00f6ff" : "#ff1f8f", 0.75);
+      }
+
+      liveState = st;
+      renderState(st);
+      lastSignalId = newestSig;
+      lastCycleCount = st.scan_cycles_completed;
+      lastUnrealized = st.unrealized_pnl;
+    } catch (err) {
+      // Keep last known state visible
+    }
+  }
+
+  async function sendAction(action, btnEl) {
+    try {
+      const res = await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      const rect = btnEl.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      if (res.ok && data.ok) {
+        const isPink = action === "kill" || action === "pause_all";
+        triggerExplosion(cx, cy, isPink ? "#ff1f8f" : "#00f6ff", 1.35);
+        triggerLaserSweep(isPink ? "#ff1f8f" : "#00f6ff");
+        showToast("ACTION EXECUTED: " + action.toUpperCase().replace("_", " "), isPink);
+        pollState();
+      } else {
+        showToast(data.error || "ACTION REJECTED", true);
+      }
+    } catch (e) {
+      showToast("NETWORK ERROR", true);
+    }
+  }
+
+  $("btnPause").addEventListener("click", (e) => sendAction("pause_all", e.currentTarget));
+  $("btnResume").addEventListener("click", (e) => sendAction("resume_all", e.currentTarget));
+  $("btnKill").addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    const isCurrentlyKilled = liveState && liveState.kill_switch;
+    if (!killArmed) {
+      killArmed = true;
+      btn.classList.add("armed");
+      btn.textContent = isCurrentlyKilled ? "CONFIRM CLEAR?" : "ARMED — CLICK!";
+      clearTimeout(killArmTimer);
+      killArmTimer = setTimeout(() => {
+        killArmed = false;
+        btn.classList.remove("armed");
+        btn.textContent = isCurrentlyKilled ? "CLEAR KILL" : "KILL SWITCH";
+      }, 5000);
+      return;
+    }
+    killArmed = false;
+    clearTimeout(killArmTimer);
+    btn.classList.remove("armed");
+    sendAction(isCurrentlyKilled ? "clear_kill" : "kill", btn);
+  });
+
+  // Live CET digital clock + subtle rhythmic daemon heartbeat pulse
+  setInterval(() => {
+    $("cetClock").textContent = fmtCetTime(Date.now() / 1000);
+  }, 500);
+
+  setInterval(() => {
+    if (liveState && !liveState.kill_switch) {
+      const r = $("radarCanvas").getBoundingClientRect();
+      shockwaves.push({
+        x: r.left + r.width / 2,
+        y: r.top + r.height / 2,
+        r: 22,
+        maxR: Math.min(r.width, r.height) * 0.44,
+        alpha: 0.42,
+        color: "#00f6ff",
+      });
+    }
+  }, 5500);
+
+  // Animation loop
+  function frame(t) {
+    drawSynthwaveBg(t);
+    drawEquityOscilloscope(t);
+    drawAgentRadar(t);
+    drawFx();
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener("resize", resizeCanvases);
+  resizeCanvases();
+  $("cetClock").textContent = fmtCetTime(Date.now() / 1000);
+  // Opening explosive boot sweep
+  setTimeout(() => {
+    triggerLaserSweep("#00f6ff");
+    triggerExplosion(window.innerWidth * 0.5, window.innerHeight * 0.5, "#00f6ff", 1.4);
+  }, 250);
+
+  pollState();
+  setInterval(pollState, 2000);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
