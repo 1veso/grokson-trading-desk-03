@@ -471,8 +471,8 @@ class RiskGovernor:
         conn = self.db.connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            pos_rows = conn.execute("SELECT lane, group_name, risk_pct FROM positions WHERE status IN ('OPEN', 'UNPRICED')").fetchall()
-            pend_rows = conn.execute("SELECT lane, group_name, risk_pct FROM tickets WHERE status IN ('APPROVED', 'PENDING')").fetchall()
+            pos_rows = conn.execute("SELECT lane, group_name, risk_pct, side FROM positions WHERE status IN ('OPEN', 'UNPRICED')").fetchall()
+            pend_rows = conn.execute("SELECT lane, group_name, risk_pct, side FROM tickets WHERE status IN ('APPROVED', 'PENDING')").fetchall()
 
             open_count = len(pos_rows) + len(pend_rows)
             lane_open_count = sum(1 for r in pos_rows if r["lane"] == lane) + sum(1 for r in pend_rows if r["lane"] == lane)
@@ -495,6 +495,21 @@ class RiskGovernor:
                 reason = f"BLOCK: open+pending count {open_count + 1} > max {max_positions}"
                 self._save_rejected(ticket, reason)
                 return GovernorDecision(False, reason, "open_positions_max", float(open_count + 1), float(max_positions), 0.0, current_total_risk, open_count)
+
+            if lane == "perp":
+                sd = str(ticket.get("side") or "LONG").upper()
+                same_side_cap = int(self.settings.get("max_same_side_perps", 0))
+                if same_side_cap > 0:
+                    same_side_count = sum(
+                        1 for r in pos_rows if r["lane"] == "perp" and str(r["side"] or "LONG").upper() == sd
+                    ) + sum(
+                        1 for r in pend_rows if r["lane"] == "perp" and str(r["side"] or "LONG").upper() == sd
+                    )
+                    if same_side_count + 1 > same_side_cap:
+                        conn.execute("ROLLBACK")
+                        reason = f"BLOCK: perp {sd} same-side count {same_side_count + 1} > max_same_side_perps {same_side_cap}"
+                        self._save_rejected(ticket, reason)
+                        return GovernorDecision(False, reason, f"max_same_side_perps:{sd}", float(same_side_count + 1), float(same_side_cap), 0.0, current_total_risk, open_count)
 
             projected_lane_risk = round(lane_current_risk + req_risk_pct, 6)
             if has_lane_risk_cap and projected_lane_risk > lane_risk_cap + 1e-9:

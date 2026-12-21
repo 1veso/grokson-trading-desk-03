@@ -11,7 +11,7 @@ st=load_settings(); assert st['mode']=='PAPER' and st['perp_leverage']==20
 for _k in ('perp_htf_trend_filter','reject_late_breakouts','use_perp_min_breakout_bp','use_perp_min_body_ratio','use_perp_min_close_strength','use_perp_max_adverse_funding'): st['optional_entry_filters'][_k]=True  # optional perp filters: enable explicitly to test them
 st['optional_entry_filters']['use_btc_htf_trend_gate']=False
 st['optional_entry_filters']['use_short_pullback_ema']=False
-st['perp_exit'].update(breakeven_offset_r=0.0, trail_activation_r=2.0, early_trail_r=1.0, partial_fraction=0.5, runner_trail_r=1.0, tight_trail_r=999.0, disable_time_exit_when_trailing=False)  # legacy exit model; stepped trail covered in test_perp_stepped_trail.py
+st['perp_exit'].update(breakeven_r=1.0, breakeven_offset_r=0.0, trail_activation_r=2.0, early_trail_r=1.0, partial_fraction=0.5, runner_trail_r=1.0, tight_trail_r=999.0, disable_time_exit_when_trailing=False, profit_aware_time_exit=False)  # legacy exit model; stepped trail covered in test_perp_stepped_trail.py
 tmp=tempfile.mkdtemp(); db=DeskDB(os.path.join(tmp,'t.db')); db.init_schema()
 assert 'desk.db' not in db.__dict__.get('path', '') or tmp in str(getattr(db,'path',tmp))
 gov=RiskGovernor(db,st); mon=MonitorAgent(db,gov,st); sc=ScoutAgent(db,st)

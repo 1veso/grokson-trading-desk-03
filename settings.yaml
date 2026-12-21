@@ -14,11 +14,11 @@ size_caps:
   liquid: 15000
   meme: 2000
 
-open_positions_max: 16
+open_positions_max: 14
 open_positions_max_by_lane:
-  perp: 8
+  perp: 6
   meme: 8
-max_same_side_perps: 0
+max_same_side_perps: 3
 total_open_risk_cap: 0.2400
 open_risk_cap_by_lane:
   perp: 0.1200
@@ -35,7 +35,7 @@ perp_leverage: 20
 
 exits:
   target_r: 2.0
-  time_bars: 16
+  time_bars: 24
 
 scout:
   refresh: "5m"
@@ -156,19 +156,21 @@ macro_regime:
   risk_off_short_mult: 1.0
 
 perp_exit:
-  breakeven_r: 1.0
-  breakeven_offset_r: 0.1
-  trail_activation_r: 1.4
-  early_trail_r: 0.55
+  breakeven_r: 1.25
+  breakeven_offset_r: 0.10
+  trail_activation_r: 1.5
+  early_trail_r: 0.60
   partial_r: 2.0
-  partial_fraction: 0.30
-  runner_trail_r: 0.45
+  partial_fraction: 0.0
+  runner_trail_r: 0.50
   tight_trail_r: 3.0
   tight_trail_distance_r: 0.35
   disable_time_exit_when_trailing: true
+  profit_aware_time_exit: true
+  time_exit_max_r: 0.35
   perp_stop_slippage_bp: 4.0
-  use_midway_risk_reduction: true
-  midway_reduce_r: 0.65            # at +0.65R, tighten stop from -1.0R to -0.35R
+  use_midway_risk_reduction: false
+  midway_reduce_r: 0.65            # optional: at +0.65R, tighten stop from -1.0R to -0.35R (S8: OFF)
   midway_stop_r: -0.35
   use_failed_breakout_exit: false
   failed_breakout_max_bars: 2      # disabled: backtest proved premature cuts cost -33.4R

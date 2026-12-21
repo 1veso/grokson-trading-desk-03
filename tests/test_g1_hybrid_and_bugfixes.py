@@ -103,7 +103,7 @@ class TestSettingsAndSafety(unittest.TestCase):
     def test_settings_yaml_g1_defaults_and_safety(self):
         s = load_settings()
         self.assertEqual(s["mode"], "PAPER")
-        self.assertEqual(int(s["max_same_side_perps"]), 0)
+        self.assertEqual(int(s["max_same_side_perps"]), 3)
         sc = s["scout"]
         self.assertEqual(sc["perp_timeframe"], "15m")
         self.assertEqual(int(sc["preceding_bars"]), 20)
@@ -111,7 +111,7 @@ class TestSettingsAndSafety(unittest.TestCase):
         self.assertAlmostEqual(float(sc["perp_stop_max_pct"]), 0.030, places=6)
         self.assertAlmostEqual(float(sc["perp_atr_stop_mult"]), 1.5, places=6)
         self.assertAlmostEqual(float(sc["meme_stop_pct"]), 0.08, places=6)
-        self.assertEqual(int(s["exits"]["time_bars"]), 16)
+        self.assertEqual(int(s["exits"]["time_bars"]), 24)
         self.assertAlmostEqual(float(s["hl_taker_fee_bp"]), 4.5, places=6)
 
         # Optional filters
@@ -121,11 +121,12 @@ class TestSettingsAndSafety(unittest.TestCase):
         self.assertTrue(opt_filter(s, "use_perp_adx_chop_filter"))
         self.assertTrue(opt_filter(s, "use_perp_anti_wick_filter"))
 
-        # Exit tuning: early cuts OFF, midway risk reduction ON
+        # Exit tuning (S8): early cuts OFF, midway OFF, profit-aware time stop ON
         pe = s["perp_exit"]
         self.assertFalse(bool(pe["use_failed_breakout_exit"]))
         self.assertFalse(bool(pe["use_early_stall_exit"]))
-        self.assertTrue(bool(pe["use_midway_risk_reduction"]))
+        self.assertFalse(bool(pe["use_midway_risk_reduction"]))
+        self.assertTrue(bool(pe["profit_aware_time_exit"]))
         self.assertAlmostEqual(float(pe["midway_reduce_r"]), 0.65, places=6)
         self.assertAlmostEqual(float(pe["midway_stop_r"]), -0.35, places=6)
 

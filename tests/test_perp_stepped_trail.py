@@ -13,7 +13,21 @@ ENTRY, RISK = 1.00, 0.10
 
 def settings():
     s = dict(load_settings()); assert s["mode"] == "PAPER"
-    s["perp_exit"] = dict(s.get("perp_exit") or {}); s["perp_exit"]["perp_stop_slippage_bp"] = 0.0
+    s["perp_exit"] = dict(s.get("perp_exit") or {})
+    s["perp_exit"].update({
+        "breakeven_r": 1.0,
+        "breakeven_offset_r": 0.1,
+        "trail_activation_r": 1.4,
+        "early_trail_r": 0.55,
+        "partial_r": 2.0,
+        "partial_fraction": 0.30,
+        "runner_trail_r": 0.45,
+        "tight_trail_r": 3.0,
+        "tight_trail_distance_r": 0.35,
+        "profit_aware_time_exit": False,
+        "use_midway_risk_reduction": False,
+        "perp_stop_slippage_bp": 0.0,
+    })
     return s
 
 

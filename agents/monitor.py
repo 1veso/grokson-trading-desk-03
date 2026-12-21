@@ -86,7 +86,17 @@ class MonitorAgent:
                     ):
                         exit_reason, exit_px = "FAILED_BREAKOUT_EXIT", close_px
                     elif bars_held >= int(pos["max_bars"]) and not (int(pos.get("trailing_active") or 0) == 1 and pcfg["disable_time_exit_when_trailing"]):
-                        exit_reason, exit_px = "TIME_12", close_px
+                        if not pcfg["profit_aware_time_exit"]:
+                            exit_reason, exit_px = "TIME_12", close_px
+                        else:
+                            peak = float(pos.get("peak_price") or entry)
+                            peak_r = (sgn * (peak - entry) / R) if R > 0 else 0.0
+                            if (
+                                int(pos.get("trailing_active") or 0) == 0
+                                and peak_r < pcfg["trail_activation_r"]
+                                and cur_r < pcfg["time_exit_max_r"]
+                            ):
+                                exit_reason, exit_px = "TIME_12", close_px
                     elif (
                         pcfg["use_early_stall_exit"]
                         and bars_held >= pcfg["early_stall_bars"]
@@ -191,6 +201,8 @@ class MonitorAgent:
             "tight_trail_r": f("tight_trail_r", 3.0),
             "tight_trail_distance_r": f("tight_trail_distance_r", 0.35),
             "disable_time_exit_when_trailing": b("disable_time_exit_when_trailing", True),
+            "profit_aware_time_exit": b("profit_aware_time_exit", False),
+            "time_exit_max_r": f("time_exit_max_r", 0.35),
             "use_midway_risk_reduction": b("use_midway_risk_reduction", False),
             "midway_reduce_r": f("midway_reduce_r", 0.65),
             "midway_stop_r": f("midway_stop_r", -0.35),
@@ -347,8 +359,10 @@ class MonitorAgent:
             pass
         return float(fallback_px), "dexscreener_fallback"
 
-    def _take_partial(self, pos: Dict[str, Any], px: float, frac: float) -> Dict[str, Any]:
+    def _take_partial(self, pos: Dict[str, Any], px: float, frac: float) -> Optional[Dict[str, Any]]:
         """Book frac of the position as its own CLOSED row (PARTIAL_2R) and shrink the open row (no double counting)."""
+        if frac <= 0.0 or float(pos.get("qty") or 0.0) <= 0.0:
+            return None
         short = str(pos.get("side") or "LONG").upper() == "SHORT"
         qty = float(pos["qty"]); pq = qty * frac
         quote_source = "mark"

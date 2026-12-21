@@ -68,6 +68,7 @@ class TestLaneCaps(unittest.TestCase):
         self.settings.update({
             "open_positions_max": 16,
             "open_positions_max_by_lane": {"perp": 8, "meme": 8},
+            "max_same_side_perps": 0,
             "open_risk_cap_by_lane": {"perp": 0.02, "meme": 0.02},
             "total_open_risk_cap": 0.04,
             "correlated_groups": {"SOLANA": 0.004, "SOLANA_MEME": 0.02, "ETH_CHAIN": 0.004, "HYPE": 0.003},
@@ -192,7 +193,7 @@ class TestLaneCaps(unittest.TestCase):
 
 
 class TestLiveProfile15(unittest.TestCase):
-    """Live settings.yaml: 1.5% per order, 8 slots / 12% per lane, 24% total."""
+    """Live settings.yaml: 1.5% per order, 6 perp (3 same-side) / 8 meme slots, 12% per lane, 24% total."""
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.db = DeskDB(Path(self.tmp.name) / "t.db")
@@ -207,12 +208,18 @@ class TestLiveProfile15(unittest.TestCase):
         self.assertEqual(str(s["mode"]).upper(), "PAPER")
         self.assertAlmostEqual(s["risk_per_trade"]["liquid"], 0.015)
         self.assertAlmostEqual(s["risk_per_trade"]["meme"], 0.015)
+        self.assertEqual(int(s["open_positions_max_by_lane"]["perp"]), 6)
+        self.assertEqual(int(s["open_positions_max_by_lane"]["meme"]), 8)
+        self.assertEqual(int(s["max_same_side_perps"]), 3)
         self.assertAlmostEqual(s["open_risk_cap_by_lane"]["perp"], 0.12)
         self.assertAlmostEqual(s["total_open_risk_cap"], 0.24)
-        perps = ["BTC-PERP", "ETH-PERP", "SOL-PERP", "HYPE-PERP", "XRP-PERP", "DOGE-PERP", "LINK-PERP", "AVAX-PERP"]
-        for i, sym in enumerate(perps):
-            _insert_open_position(self.db, f"p{i}", sym, "perp", 0.015)
-        self.assertFalse(self.gov.reserve_ticket(_make_ticket("p9", "AAVE-PERP", "perp", 0.015)).approved)
+        perps = [
+            ("BTC-PERP", "LONG"), ("ETH-PERP", "LONG"), ("SOL-PERP", "LONG"),
+            ("HYPE-PERP", "SHORT"), ("XRP-PERP", "SHORT"), ("DOGE-PERP", "SHORT"),
+        ]
+        for i, (sym, sd) in enumerate(perps):
+            _insert_open_position(self.db, f"p{i}", sym, "perp", 0.015, side=sd)
+        self.assertFalse(self.gov.reserve_ticket(_make_ticket("p7", "AAVE-PERP", "perp", 0.015)).approved)
         for i in range(8):
             d = self.gov.reserve_ticket(_make_ticket(f"m{i}", f"MEME{i}", "meme", 0.015))
             self.assertTrue(d.approved, d.reason)
