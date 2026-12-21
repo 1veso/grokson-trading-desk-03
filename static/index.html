@@ -5088,28 +5088,39 @@
   let strategyUpdating = false;
 
   async function applyStrategyControl(payload, sourceBtn) {
-    if (strategyUpdating) return;
+    if (strategyUpdating) {
+      showToast("STRATEGY UPDATE IN PROGRESS…", false);
+      return;
+    }
     strategyUpdating = true;
     const bodyEl = $("hudModalBody");
     const savedScroll = bodyEl ? bodyEl.scrollTop : 0;
+    let applied = false;
     try {
-      const { ok, data } = await postJson("/api/control/strategy", payload, sourceBtn || null);
+      const { ok, data } = await postJson("/api/control/strategy", payload, sourceBtn || null, 10000);
       if (!ok || !data || data.ok === false) {
         haptic("error");
         showToast((data && data.error) || "STRATEGY UPDATE FAILED", true);
         return;
       }
+      applied = true;
       haptic("confirm");
-      if (liveState && data.strategy_config) {
+      if (data.strategy_config) {
+        if (!liveState) liveState = {};
         liveState.strategy_config = data.strategy_config;
       }
       showToast("STRATEGY UPDATED // APPLIES NEXT CYCLE", false);
-      await pollState();
-      _strategyRestoreScrollTop = savedScroll;
-      openStrategyModal();
+    } catch (e) {
+      showToast("STRATEGY UPDATE ERROR: " + ((e && e.message) || e), true);
     } finally {
       strategyUpdating = false;
     }
+    // Re-render immediately from the POST response, then refresh state in the background (never blocks taps)
+    if (applied || $("hudModalBackdrop").classList.contains("open")) {
+      _strategyRestoreScrollTop = savedScroll;
+      try { openStrategyModal(); } catch (e) { showToast("STRATEGY RENDER ERROR", true); }
+    }
+    if (applied) { try { pollState(); } catch (_) {} }
   }
 
   let _strategyRestoreScrollTop = 0;
@@ -5120,9 +5131,9 @@
     const presets = (liveState && Array.isArray(liveState.strategy_presets) && liveState.strategy_presets.length)
       ? liveState.strategy_presets
       : FALLBACK_STRATEGY_PRESETS;
-    const activePreset = String(cfg.active_preset || "g1_hybrid");
+    const activePreset = String(cfg.active_preset || "g1_long_only");
     const allowShorts = cfg.perp_allow_shorts !== false;
-    const curTf = String(cfg.perp_timeframe || cfg.timeframe || "15m");
+    const curTf = String(cfg.perp_timeframe || cfg.timeframe || "5m");
 
     const presetCardsHtml = presets.map((p) => {
       const isActive = activePreset === p.id;
@@ -5203,7 +5214,7 @@
         <div class="strat-tf-bar">
           <div class="strat-toggle-meta">
             <span class="strat-toggle-lbl">Candle Timeframe</span>
-            <span class="strat-toggle-sub">15m recommended for G1 Hybrid; 5m for faster scanning</span>
+            <span class="strat-toggle-sub">5m default for faster entries; 15m for fewer fakeouts</span>
           </div>
           <div class="strat-tf-seg" role="group" aria-label="Perp Timeframe">
             <button type="button" class="strat-tf-btn ${curTf === "15m" ? "active" : ""}" data-strategy-tf="15m">15m</button>
@@ -5251,14 +5262,20 @@
             applyStrategyControl({ preset: presetId }, ev.currentTarget);
           });
         });
-        box.querySelectorAll("[data-strategy-tf]").forEach((btn) => {
-          btn.addEventListener("click", (ev) => {
-            const tf = ev.currentTarget.getAttribute("data-strategy-tf");
-            if (!tf || tf === curTf) return;
+        const tfSeg = box.querySelector(".strat-tf-seg");
+        if (tfSeg) {
+          tfSeg.addEventListener("click", (ev) => {
+            const btn = ev.target && ev.target.closest ? ev.target.closest("[data-strategy-tf]") : null;
+            if (!btn) return;
+            ev.preventDefault();
+            const tf = btn.getAttribute("data-strategy-tf");
+            if (!tf) return;
             haptic("tap");
-            applyStrategyControl({ toggles: { perp_timeframe: tf } }, ev.currentTarget);
+            if (tf === curTf) { showToast("PERP TIMEFRAME ALREADY " + tf.toUpperCase(), false); return; }
+            tfSeg.querySelectorAll("[data-strategy-tf]").forEach((b) => b.classList.toggle("active", b === btn));
+            applyStrategyControl({ toggles: { perp_timeframe: tf } }, btn);
           });
-        });
+        }
         box.querySelectorAll("[data-strategy-toggle]").forEach((inp) => {
           inp.addEventListener("change", (ev) => {
             const key = ev.currentTarget.getAttribute("data-strategy-toggle");
@@ -5502,21 +5519,32 @@
   });
 
   // ==================== CONTROL DECK & PAYOUT HANDLERS ====================
-  async function postJson(url, payload, btnEl) {
+  async function postJson(url, payload, btnEl, timeoutMs = 15000) {
+    const ctrl = (typeof AbortController === "function") ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        cache: "no-store",
+        signal: ctrl ? ctrl.signal : undefined,
       });
-      const data = await res.json();
+      let data = null;
+      try { data = await res.json(); } catch (_) { data = { error: "BAD RESPONSE (HTTP " + res.status + ")" }; }
+      const ok = res.ok && Boolean(data && data.ok);
       if (btnEl) {
-        const rect = btnEl.getBoundingClientRect();
-        triggerExplosion(rect.left + rect.width / 2, rect.top + rect.height / 2, (res.ok && data.ok) ? "#00f6ff" : "#ff1f8f", 1.2);
+        try {
+          const rect = btnEl.getBoundingClientRect();
+          triggerExplosion(rect.left + rect.width / 2, rect.top + rect.height / 2, ok ? "#00f6ff" : "#ff1f8f", 1.2);
+        } catch (_) {}
       }
-      return { ok: res.ok && Boolean(data.ok), data };
+      return { ok, data: data || {} };
     } catch (e) {
-      return { ok: false, data: { error: "NETWORK ERROR" } };
+      const aborted = e && e.name === "AbortError";
+      return { ok: false, data: { error: aborted ? "REQUEST TIMED OUT" : "NETWORK ERROR" } };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

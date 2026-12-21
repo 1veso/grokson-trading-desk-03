@@ -409,9 +409,9 @@ STRATEGY_PRESETS: Dict[str, Dict[str, Any]] = {
         "name": "G1 Hybrid S8",
         "badge": "RECOMMENDED",
         "stats": "+64.99R · PF 1.32 · Calmar 3.23 (3/6 cap)",
-        "summary": "15m LONG 20-bar breakouts + 15m SHORT EMA20 pullbacks · Closed 1h Coin & BTC gate · S8 exits (0% partial, BE +1.25R/+0.10R, 1.5R trail, 24b profit-aware time stop) · 3 same-side / 6 max perps",
+        "summary": "5m LONG 20-bar breakouts + 5m SHORT EMA20 pullbacks · Closed 1h Coin & BTC gate · S8 exits (0% partial, BE +1.25R/+0.10R, 1.5R trail, 24b profit-aware time stop) · 3 same-side / 6 max perps",
         "settings": {
-            "perp_timeframe": "15m",
+            "perp_timeframe": "5m",
             "preceding_bars": 20,
             "time_bars": 24,
             "perp_stop_min_pct": 0.010,
@@ -433,9 +433,9 @@ STRATEGY_PRESETS: Dict[str, Dict[str, Any]] = {
         "name": "G1 Long-Only S8",
         "badge": "CLEANEST EDGE",
         "stats": "+41.49R · PF 1.53 · Calmar 4.92 · 0 Halt Days",
-        "summary": "15m LONG 20-bar breakouts only (perp SHORTs OFF) · Closed 1h Coin & BTC gate · S8 exits (0% partial, BE +1.25R/+0.10R, 1.5R trail, 24b profit-aware time stop) · 3 same-side / 6 max perps",
+        "summary": "5m LONG 20-bar breakouts only (perp SHORTs OFF) · Closed 1h Coin & BTC gate · S8 exits (0% partial, BE +1.25R/+0.10R, 1.5R trail, 24b profit-aware time stop) · 3 same-side / 6 max perps",
         "settings": {
-            "perp_timeframe": "15m",
+            "perp_timeframe": "5m",
             "preceding_bars": 20,
             "time_bars": 24,
             "perp_stop_min_pct": 0.010,
@@ -457,9 +457,9 @@ STRATEGY_PRESETS: Dict[str, Dict[str, Any]] = {
         "name": "10-Spec Baseline",
         "badge": "HIGH FLOW",
         "stats": "High Trade Flow · Core Safety Only",
-        "summary": "15m breakouts with optional entry filters OFF · S8 runner exits & 24b profit-aware time stop · Keeps hard stops, Risk Governor, Cost Gate & RugCheck ON",
+        "summary": "5m breakouts with optional entry filters OFF · S8 runner exits & 24b profit-aware time stop · Keeps hard stops, Risk Governor, Cost Gate & RugCheck ON",
         "settings": {
-            "perp_timeframe": "15m",
+            "perp_timeframe": "5m",
             "preceding_bars": 20,
             "time_bars": 24,
             "perp_stop_min_pct": 0.010,
@@ -487,7 +487,7 @@ def _extract_effective_strategy_values(settings: Dict[str, Any]) -> Dict[str, An
     opt_cfg = settings.get("optional_entry_filters") or {}
     pexit_cfg = settings.get("perp_exit") or {}
     return {
-        "perp_timeframe": str(scout_cfg.get("perp_timeframe", "15m")),
+        "perp_timeframe": str(scout_cfg.get("perp_timeframe", "5m")),
         "preceding_bars": int(scout_cfg.get("preceding_bars", 20)),
         "time_bars": int(exits_cfg.get("time_bars", 24)),
         "perp_stop_min_pct": round(float(scout_cfg.get("perp_stop_min_pct", 0.010)), 6),
@@ -550,8 +550,8 @@ def build_strategy_config(
     eff = _extract_effective_strategy_values(settings)
     active_preset = detect_active_preset(settings)
     name_map = {
-        "g1_hybrid": "G1 Hybrid S8 (15m L:BO / S:Pullback + S8 Exits + 3/6 Cap)",
-        "g1_long_only": "G1 Long-Only S8 (15m LONG Breakouts + S8 Exits + 3/6 Cap)",
+        "g1_hybrid": "G1 Hybrid S8 (5m L:BO / S:Pullback + S8 Exits + 3/6 Cap)",
+        "g1_long_only": "G1 Long-Only S8 (5m LONG Breakouts + S8 Exits + 3/6 Cap)",
         "baseline_10spec": "10-Spec High-Frequency Baseline (S8 Exits, Core Safety Only)",
         "custom": "Custom Strategy Configuration",
     }

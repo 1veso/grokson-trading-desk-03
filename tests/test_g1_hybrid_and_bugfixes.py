@@ -106,7 +106,7 @@ class TestSettingsAndSafety(unittest.TestCase):
         self.assertEqual(s["mode"], "PAPER")
         self.assertEqual(int(s["max_same_side_perps"]), 3)
         sc = s["scout"]
-        self.assertEqual(sc["perp_timeframe"], "15m")
+        self.assertEqual(sc["perp_timeframe"], "5m")
         self.assertEqual(int(sc["preceding_bars"]), 20)
         self.assertAlmostEqual(float(sc["perp_stop_min_pct"]), 0.010, places=6)
         self.assertAlmostEqual(float(sc["perp_stop_max_pct"]), 0.030, places=6)

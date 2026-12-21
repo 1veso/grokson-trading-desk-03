@@ -137,12 +137,12 @@ class TestStrategyControls(unittest.TestCase):
         settings = load_settings()
         scout = ScoutAgent(self.db, settings)
         self.assertFalse(scout.cfg.get("perp_allow_shorts", True))
-        self.assertEqual(scout.cfg["perp_timeframe"], "15m")
+        self.assertEqual(scout.cfg["perp_timeframe"], "5m")
 
         # Persist toggles in DB meta
         code, res = controls.handle_control_strategy(
             self.db,
-            {"toggles": {"perp_allow_shorts": True, "perp_timeframe": "5m", "use_midway_risk_reduction": True, "profit_aware_time_exit": False}},
+            {"toggles": {"perp_allow_shorts": True, "perp_timeframe": "15m", "use_midway_risk_reduction": True, "profit_aware_time_exit": False}},
         )
         self.assertEqual(code, 200)
         self.assertEqual(res["active_preset"], "custom")
@@ -150,7 +150,7 @@ class TestStrategyControls(unittest.TestCase):
         # Apply overrides in-place on live settings
         apply_strategy_overrides(settings, self.db, base_settings=load_settings())
         self.assertTrue(scout.cfg["perp_allow_shorts"])
-        self.assertEqual(scout.cfg["perp_timeframe"], "5m")
+        self.assertEqual(scout.cfg["perp_timeframe"], "15m")
         self.assertTrue(settings["perp_exit"]["use_midway_risk_reduction"])
         self.assertFalse(settings["perp_exit"]["profit_aware_time_exit"])
 
@@ -158,9 +158,25 @@ class TestStrategyControls(unittest.TestCase):
         controls.handle_control_strategy(self.db, {"reset": True})
         apply_strategy_overrides(settings, self.db, base_settings=load_settings())
         self.assertFalse(scout.cfg["perp_allow_shorts"])
-        self.assertEqual(scout.cfg["perp_timeframe"], "15m")
+        self.assertEqual(scout.cfg["perp_timeframe"], "5m")
         self.assertFalse(settings["perp_exit"]["use_midway_risk_reduction"])
         self.assertTrue(settings["perp_exit"]["profit_aware_time_exit"])
+
+    def test_perp_timeframe_round_trip_5m_15m(self) -> None:
+        base = load_settings()
+        self.assertEqual(base["scout"]["perp_timeframe"], "5m")
+        self.assertEqual(controls.detect_active_preset(base), "g1_long_only")
+        for pid in ("g1_hybrid", "g1_long_only", "baseline_10spec"):
+            self.assertEqual(controls.STRATEGY_PRESETS[pid]["scout"]["perp_timeframe"] if "scout" in controls.STRATEGY_PRESETS[pid] else controls.STRATEGY_PRESETS[pid]["settings"]["perp_timeframe"], "5m")
+        code, res = controls.handle_control_strategy(self.db, {"toggles": {"perp_timeframe": "15m"}})
+        self.assertEqual(code, 200)
+        self.assertEqual(res["strategy_config"]["perp_timeframe"], "15m")
+        code, res = controls.handle_control_strategy(self.db, {"toggles": {"perp_timeframe": "5m"}})
+        self.assertEqual(code, 200)
+        self.assertEqual(res["strategy_config"]["perp_timeframe"], "5m")
+        self.assertEqual(res["active_preset"], "g1_long_only")
+        code, res = controls.handle_control_strategy(self.db, {"toggles": {"perp_timeframe": "3m"}})
+        self.assertNotEqual(code, 200)
 
     def test_perp_allow_shorts_false_blocks_shorts_but_allows_longs(self) -> None:
         settings = load_settings()

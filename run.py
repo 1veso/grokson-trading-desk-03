@@ -256,7 +256,7 @@ class TradingDeskDaemon:
                 universe.append(p["symbol"])
         self._perp_universe = list(universe)
         perp_tf = str(scfg.get("perp_timeframe", "15m"))
-        perp_lookback_h = 16 if perp_tf == "15m" else (4 if perp_tf == "5m" else 24)
+        perp_lookback_h = 16 if perp_tf == "15m" else (8 if perp_tf == "5m" else 24)  # 5m: 96 bars (ADX/EMA warm-up)
         btc_htf = hl_htf_trend("BTC") if opt_filter(self.settings, "use_btc_htf_trend_gate") else None
         perp_fail_counts: Dict[str, int] = {}
         for coin in universe:

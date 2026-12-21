@@ -39,7 +39,7 @@ exits:
 
 scout:
   refresh: "5m"
-  perp_timeframe: "15m"
+  perp_timeframe: "5m"
   perp_allow_shorts: false        # long-only default (G1 Long-Only S8); RESET TO DEFAULTS keeps shorts OFF
   preceding_bars: 20
   rel_vol_min: 1.4
