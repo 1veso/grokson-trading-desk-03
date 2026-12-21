@@ -253,7 +253,7 @@ class TradingDeskDaemon:
                 meta = by_coin[coin]
                 book = hl_l2_book(coin)
                 books[coin] = book
-                bars = hl_candles(coin, "5m", 2)
+                bars = hl_candles(coin, "5m", 4)
                 if not bars:
                     continue
                 # Monitor exit check on latest closed bar for any open position

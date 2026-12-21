@@ -10,6 +10,59 @@ from typing import Any, Dict, List, Optional
 from db import DeskDB, load_settings, opt_filter
 
 
+def compute_adx(bars: List[Dict[str, Any]], period: int = 14) -> Optional[float]:
+    """Pure-Python Wilder's ADX(period). Returns None if < 2*period + 1 bars or zero TR."""
+    if period < 1 or len(bars) < (2 * period + 1):
+        return None
+    trs: List[float] = []
+    plus_dms: List[float] = []
+    minus_dms: List[float] = []
+    for prev, cur in zip(bars[:-1], bars[1:]):
+        hi, lo, pc = float(cur["h"]), float(cur["l"]), float(prev["c"])
+        phi, plo = float(prev["h"]), float(prev["l"])
+        tr = max(hi - lo, abs(hi - pc), abs(lo - pc))
+        up_move = hi - phi
+        down_move = plo - lo
+        plus_dm = up_move if (up_move > down_move and up_move > 0.0) else 0.0
+        minus_dm = down_move if (down_move > up_move and down_move > 0.0) else 0.0
+        trs.append(tr)
+        plus_dms.append(plus_dm)
+        minus_dms.append(minus_dm)
+
+    sm_tr = sum(trs[:period])
+    sm_plus = sum(plus_dms[:period])
+    sm_minus = sum(minus_dms[:period])
+
+    def _dx(tr_v: float, p_v: float, m_v: float) -> Optional[float]:
+        if tr_v <= 0.0:
+            return None
+        p_di = 100.0 * (p_v / tr_v)
+        m_di = 100.0 * (m_v / tr_v)
+        denom = p_di + m_di
+        return (100.0 * abs(p_di - m_di) / denom) if denom > 0.0 else 0.0
+
+    dx0 = _dx(sm_tr, sm_plus, sm_minus)
+    if dx0 is None:
+        return None
+    dxs: List[float] = [dx0]
+
+    for i in range(period, len(trs)):
+        sm_tr = sm_tr - (sm_tr / period) + trs[i]
+        sm_plus = sm_plus - (sm_plus / period) + plus_dms[i]
+        sm_minus = sm_minus - (sm_minus / period) + minus_dms[i]
+        dx_i = _dx(sm_tr, sm_plus, sm_minus)
+        if dx_i is None:
+            return None
+        dxs.append(dx_i)
+
+    if len(dxs) < period:
+        return None
+    adx = sum(dxs[:period]) / period
+    for dx_i in dxs[period:]:
+        adx = ((adx * (period - 1)) + dx_i) / period
+    return adx
+
+
 class ScoutAgent:
     def __init__(self, db: DeskDB, settings: Optional[Dict[str, Any]] = None):
         self.db = db
@@ -42,6 +95,18 @@ class ScoutAgent:
         if rng <= 0:
             return 1.0
         return abs(cl - op) / rng
+
+    @staticmethod
+    def _rejection_wick_ratio(side: str, bar: Dict[str, Any]) -> float:
+        hi = float(bar.get("h") or 0.0)
+        lo = float(bar.get("l") or 0.0)
+        cl = float(bar.get("c") or 0.0)
+        rng = hi - lo
+        if rng <= 0.0:
+            return 0.0
+        if side == "SHORT":
+            return max(0.0, (cl - lo) / rng)
+        return max(0.0, (hi - cl) / rng)
 
     def evaluate_bars(
         self,
@@ -95,6 +160,9 @@ class ScoutAgent:
             alert_tag = "LATE" if (bar_age_s > 60.0 or prev_bar["c"] > breakout_high) else None
         atr14 = self.atr(closed, 14)
         stop_dist_pct = self.atr_stop_pct(atr14, close_px)
+        adx_period = int(self.cfg.get("perp_adx_period", 14))
+        adx = compute_adx(closed, adx_period) if lane == "perp" else None
+        rejection_wick_ratio = self._rejection_wick_ratio(side, signal_bar)
 
         # BASIS ticket detection: perp premium >= 15 bp while volume is flat (< 1.2x)
         ticket_kind = "BREAKOUT"
@@ -136,6 +204,10 @@ class ScoutAgent:
             first_fail = "htf_trend_unavailable"
         elif lane == "perp" and opt_filter(self.settings, "perp_htf_trend_filter") and not self.htf_aligned(side, htf):
             first_fail = (f"htf_counter_trend:{side} c1h={htf['close']:.6g} ema20={htf['ema20']:.6g} ema50={htf['ema50']:.6g}")
+        elif lane == "perp" and ticket_kind == "BREAKOUT" and opt_filter(self.settings, "use_perp_adx_chop_filter") and adx is not None and adx < float(self.cfg.get("perp_min_adx", 18.0)):
+            first_fail = f"chop_low_adx:{adx:.1f}<{float(self.cfg.get('perp_min_adx', 18.0)):.1f}"
+        elif lane == "perp" and ticket_kind == "BREAKOUT" and opt_filter(self.settings, "use_perp_anti_wick_filter") and rejection_wick_ratio > float(self.cfg.get("perp_max_breakout_wick_ratio", 0.45)):
+            first_fail = f"rejection_wick:{rejection_wick_ratio:.2f}>{float(self.cfg.get('perp_max_breakout_wick_ratio', 0.45)):.2f}"
         elif lane == "perp" and opt_filter(self.settings, "use_perp_max_adverse_funding") and funding_rate_hourly is not None and self.funding_crowded(side, funding_rate_hourly):
             first_fail = f"crowded_funding:{side} {funding_rate_hourly*1e4:+.3f}bp/h>{float(self.cfg.get('perp_max_adverse_funding_bp', 1.5)):.2f}bp"
 
@@ -157,6 +229,8 @@ class ScoutAgent:
             "side": side,
             "atr14": atr14,
             "stop_dist_pct": stop_dist_pct,
+            "adx": round(adx, 2) if adx is not None else None,
+            "rejection_wick_ratio": round(rejection_wick_ratio, 3),
             "funding_rate_hourly": funding_rate_hourly,
             "htf": htf,
             "rel_vol": round(rel_vol, 3),

@@ -70,8 +70,33 @@ class MonitorAgent:
                 exit_reason, exit_px, partial_evt = self._perp_step(pos, float(bar["h"]), float(bar["l"]))
                 if partial_evt:
                     closed_events.append(partial_evt)
-                if not exit_reason and bars_held >= int(pos["max_bars"]) and not (int(pos.get("trailing_active") or 0) == 1 and self._perp_cfg()["disable_time_exit_when_trailing"]):
-                    exit_reason, exit_px = "TIME_12", float(bar["c"])
+                if not exit_reason:
+                    pcfg = self._perp_cfg()
+                    close_px = float(bar["c"])
+                    short = str(pos.get("side") or "LONG").upper() == "SHORT"
+                    sgn = -1.0 if short else 1.0
+                    entry = float(pos["entry_price"])
+                    R = self._r_unit(pos)
+                    cur_r = (sgn * (close_px - entry) / R) if R > 0 else 0.0
+                    if (
+                        pcfg["use_failed_breakout_exit"]
+                        and 1 <= bars_held <= pcfg["failed_breakout_max_bars"]
+                        and ((close_px > entry) if short else (close_px < entry))
+                        and cur_r <= pcfg["failed_breakout_min_loss_r"] + 1e-9
+                    ):
+                        exit_reason, exit_px = "FAILED_BREAKOUT_EXIT", close_px
+                    elif bars_held >= int(pos["max_bars"]) and not (int(pos.get("trailing_active") or 0) == 1 and pcfg["disable_time_exit_when_trailing"]):
+                        exit_reason, exit_px = "TIME_12", close_px
+                    elif (
+                        pcfg["use_early_stall_exit"]
+                        and bars_held >= pcfg["early_stall_bars"]
+                        and int(pos.get("trailing_active") or 0) == 0
+                        and cur_r <= pcfg["early_stall_max_r"] + 1e-9
+                    ):
+                        peak = float(pos.get("peak_price") or entry)
+                        peak_r = (sgn * (peak - entry) / R) if R > 0 else 0.0
+                        if peak_r < pcfg["trail_activation_r"] and peak_r < pcfg["breakeven_r"]:
+                            exit_reason, exit_px = "EARLY_STALL_EXIT", close_px
 
             if exit_reason and exit_px is not None:
                 evt = self._close_position(pos, exit_px, exit_reason, bars_held)
@@ -154,12 +179,28 @@ class MonitorAgent:
     def _perp_cfg(self) -> Dict[str, Any]:
         c = dict(self.settings.get("perp_exit") or {})
         f = lambda k, d: float(c.get(k, d))
-        return {"breakeven_r": f("breakeven_r", 1.0), "breakeven_offset_r": f("breakeven_offset_r", 0.1),
-                "trail_activation_r": f("trail_activation_r", 1.4), "early_trail_r": f("early_trail_r", 0.55),
-                "partial_r": f("partial_r", 2.0), "partial_fraction": f("partial_fraction", 0.30),
-                "runner_trail_r": f("runner_trail_r", 0.45), "tight_trail_r": f("tight_trail_r", 3.0),
-                "tight_trail_distance_r": f("tight_trail_distance_r", 0.35),
-                "disable_time_exit_when_trailing": str(c.get("disable_time_exit_when_trailing", True)).lower() in ("true", "1", "yes")}
+        b = lambda k, d: str(c.get(k, d)).lower() in ("true", "1", "yes")
+        return {
+            "breakeven_r": f("breakeven_r", 1.0),
+            "breakeven_offset_r": f("breakeven_offset_r", 0.1),
+            "trail_activation_r": f("trail_activation_r", 1.4),
+            "early_trail_r": f("early_trail_r", 0.55),
+            "partial_r": f("partial_r", 2.0),
+            "partial_fraction": f("partial_fraction", 0.30),
+            "runner_trail_r": f("runner_trail_r", 0.45),
+            "tight_trail_r": f("tight_trail_r", 3.0),
+            "tight_trail_distance_r": f("tight_trail_distance_r", 0.35),
+            "disable_time_exit_when_trailing": b("disable_time_exit_when_trailing", True),
+            "use_midway_risk_reduction": b("use_midway_risk_reduction", False),
+            "midway_reduce_r": f("midway_reduce_r", 0.65),
+            "midway_stop_r": f("midway_stop_r", -0.35),
+            "use_failed_breakout_exit": b("use_failed_breakout_exit", False),
+            "failed_breakout_max_bars": int(c.get("failed_breakout_max_bars", 2)),
+            "failed_breakout_min_loss_r": f("failed_breakout_min_loss_r", -0.35),
+            "use_early_stall_exit": b("use_early_stall_exit", False),
+            "early_stall_bars": int(c.get("early_stall_bars", 6)),
+            "early_stall_max_r": f("early_stall_max_r", 0.20),
+        }
 
     def _init_trail_state(self, conn, pos: Dict[str, Any]) -> None:
         changed = False
@@ -234,6 +275,12 @@ class MonitorAgent:
         peak_r = (sgn * (peak - entry) / R if R > 0 else 0.0) + 1e-9  # float tolerance at exact tier prices
         partial_evt = None
         new_stop = stop
+        if cfg["use_midway_risk_reduction"] and cfg["midway_reduce_r"] > 0 and peak_r >= cfg["midway_reduce_r"] and peak_r < cfg["breakeven_r"]:
+            mid_stop = entry + sgn * cfg["midway_stop_r"] * R
+            cand_stop = better(new_stop, mid_stop)
+            if cand_stop != new_stop:
+                new_stop = cand_stop
+                self.db.log_event("monitor", "MIDWAY_STOP_TIGHTENED", f"{pos['symbol']} {'SHORT' if short else 'LONG'} +{cfg['midway_reduce_r']}R -> stop to {cfg['midway_stop_r']}R ({mid_stop:.6g})", symbol=pos["symbol"])
         be_px = entry + sgn * cfg["breakeven_offset_r"] * R
         if cfg["breakeven_r"] > 0 and peak_r >= cfg["breakeven_r"]:
             was_loss_side = (stop > entry) if short else (stop < entry)
