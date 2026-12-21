@@ -269,8 +269,28 @@ class TradingDeskDaemon:
                 bars = hl_candles(coin, perp_tf, perp_lookback_h)
                 if not bars:
                     continue
-                # Monitor exit check on latest closed bar for any open position
-                closed_evts = self.monitor.check_bar(coin, bars[-1], funding_rate_hourly=meta["funding"]) or []
+                # Monitor exits for open perp positions on this coin:
+                #  1) STOP PASS on the closed 5m sub-bar(s) since last cycle (no gap, no overlap, no false trail stops)
+                #  2) CLOCK PASS on the latest CLOSED strategy bar so time_bars counts real 15m bars, not 5m cycles
+                closed_evts: List[Dict[str, Any]] = []
+                if any(p.get("lane") == "perp" and p["symbol"] == coin for p in self.monitor.active_positions.values()):
+                    now_ms = int(time.time() * 1000)
+                    try:
+                        sub_bars = [b for b in hl_candles(coin, "5m", 1) if int(b.get("T", 0)) <= now_ms][-3:]
+                    except Exception as exc:
+                        log.warning("5m sub-bar fetch failed for %s, stop pass retried next cycle (last 3 sub-bars): %s", coin, exc)
+                        sub_bars = []
+                    for i, sb in enumerate(sub_bars):
+                        closed_evts += self.monitor.check_bar(
+                            coin, sb, funding_rate_hourly=meta["funding"], bar_clock=True, count_bar=False,
+                            accrue_funding=(i == len(sub_bars) - 1),
+                        ) or []
+                    closed_strategy = [b for b in bars if int(b.get("T", 0)) <= now_ms]
+                    if closed_strategy:
+                        closed_evts += self.monitor.check_bar(
+                            coin, closed_strategy[-1], funding_rate_hourly=meta["funding"], bar_clock=True, count_bar=True,
+                            accrue_funding=False,
+                        ) or []
                 for ce in closed_evts:
                     eq_now = self.gov.get_equity()
                     mode_lbl = self.settings.get("mode", "PAPER")

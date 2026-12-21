@@ -21,6 +21,7 @@ from agents.monitor import MonitorAgent
 
 
 BASE = load_settings()
+BASE["scout"]["perp_allow_shorts"] = True  # these tests cover the G1 Hybrid short path explicitly
 
 
 def _make_1h_bars(closes, include_unclosed_last=False, unclosed_close=None):

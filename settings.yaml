@@ -40,7 +40,7 @@ exits:
 scout:
   refresh: "5m"
   perp_timeframe: "15m"
-  perp_allow_shorts: true
+  perp_allow_shorts: false        # long-only default (G1 Long-Only S8); RESET TO DEFAULTS keeps shorts OFF
   preceding_bars: 20
   rel_vol_min: 1.4
   perp_min_breakout_bp: 10.0
@@ -69,6 +69,7 @@ scout:
   perp_min_adx: 18.0
   perp_adx_period: 14
   perp_max_breakout_wick_ratio: 0.45
+  perp_max_signal_age_s: 180.0     # used by optional_entry_filters.use_perp_fresh_signal_only
 cost_gate:
   max_quote_age_s: 10
   liquid_full_cycle_bp: 25
@@ -95,6 +96,7 @@ optional_entry_filters:
   use_perp_min_breakout_bp: false       # true: require close beyond channel by scout.perp_min_breakout_bp (10.0 bp)
   use_perp_min_body_ratio: false        # true: require candle body/range >= scout.perp_min_body_ratio (0.45)
   use_perp_min_close_strength: false    # true: require close in top/bottom of range >= scout.perp_min_close_strength (0.60)
+  use_perp_fresh_signal_only: true     # true: perp entries only on the first scan after the 15m bar closes (bar age <= scout.perp_max_signal_age_s)
   use_perp_max_adverse_funding: false   # true: block when adverse funding > scout.perp_max_adverse_funding_bp (1.5 bp/h)
   # --- Memes ---
   use_meme_max_insiders_filter: false   # true: enforce meme_tripwires.max_insiders (1) + max_insider_supply_pct (15%) insider-network caps

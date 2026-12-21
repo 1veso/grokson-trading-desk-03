@@ -20,6 +20,7 @@ from agents.scout import ScoutAgent, compute_adx
 from agents.monitor import MonitorAgent
 
 BASE = load_settings(HERE / "settings.yaml")
+BASE["scout"]["perp_allow_shorts"] = True  # short-side filter tests need shorts enabled explicitly
 ENTRY, RISK = 100.0, 2.0
 
 

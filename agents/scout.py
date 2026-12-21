@@ -247,6 +247,9 @@ class ScoutAgent:
             first_fail = f"low_rel_vol:{rel_vol:.2f}x<{self.cfg['rel_vol_min']}x"
         elif ticket_kind == "BREAKOUT" and opt_filter(self.settings, "reject_late_breakouts") and alert_tag == "LATE":
             first_fail = f"late_breakout:age={bar_age_s:.0f}s"
+        elif lane == "perp" and opt_filter(self.settings, "use_perp_fresh_signal_only") and bar_age_s > float(self.cfg.get("perp_max_signal_age_s", 180.0)):
+            # 5m scan loop re-reads the same closed 15m bar at +5m and +10m: only the first read is the backtested entry
+            first_fail = f"stale_signal_bar:age={bar_age_s:.0f}s>{float(self.cfg.get('perp_max_signal_age_s', 180.0)):.0f}s"
         elif lane == "perp" and ticket_kind == "BREAKOUT" and entry_setup != "SHORT_EMA20_PULLBACK" and opt_filter(self.settings, "use_perp_min_breakout_bp") and self._breakout_margin_bp(side, close_px, breakout_high, breakdown_low) < float(self.cfg.get("perp_min_breakout_bp", 10.0)):
             mbp = self._breakout_margin_bp(side, close_px, breakout_high, breakdown_low)
             first_fail = f"weak_breakout_margin:{mbp:.1f}bp<{float(self.cfg.get('perp_min_breakout_bp', 10.0)):.1f}bp"

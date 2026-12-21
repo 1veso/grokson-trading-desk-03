@@ -44,14 +44,63 @@ class MonitorAgent:
         self.db.heartbeat("monitor", "OK", f"Tracking {len(self.active_positions)} open positions")
         return self.active_positions
 
-    def check_bar(self, symbol: str, bar: Dict[str, Any], funding_rate_hourly: float = 0.0) -> List[Dict[str, Any]]:
+    @staticmethod
+    def _closed_bars_since_open(pos: Dict[str, Any], bar: Dict[str, Any]) -> int:
+        """Number of closed perp bars whose end (T) is after the position opened, given the latest CLOSED bar.
+        Stateless, so restarts and repeated 5m cycles on the same 15m bar never double count."""
+        t0, t1 = int(bar["t"]), int(bar["T"])
+        tf_ms = max(1, t1 - t0 + 1)
+        span_ms = t1 - float(pos["opened_at"]) * 1000.0
+        if span_ms <= 0:
+            return 0
+        return int(-(-span_ms // tf_ms))  # ceil
+
+    def check_bar(
+        self,
+        symbol: str,
+        bar: Dict[str, Any],
+        funding_rate_hourly: float = 0.0,
+        *,
+        bar_clock: bool = False,
+        count_bar: bool = True,
+        accrue_funding: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """bar_clock=False: legacy behavior (every call = one bar, stops + time rules; memes, tests).
+        bar_clock=True (perps, split duties so nothing is double counted or skipped):
+          count_bar=False -> STOP PASS on a closed 5m sub-bar: stops/trail/partials only, bar clock untouched.
+                             Each sub-bar is processed once per position (covers exactly the window since last cycle).
+          count_bar=True  -> CLOCK PASS on the latest closed strategy bar (15m): bars_held = real closed bars since
+                             open (stateless, restart-proof); time/stall/failed-breakout rules run only on a new close."""
         closed_events: List[Dict[str, Any]] = []
         for pos_id, pos in list(self.active_positions.items()):
             if pos["symbol"] != symbol:
                 continue
-            bars_held = int(pos["bars_held"]) + 1
+            new_bar_closed = True
+            run_stop_step = True
+            if bar_clock and pos["lane"] == "perp":
+                if pos.get("opened_at") is not None and "T" in bar and int(bar["T"]) <= float(pos["opened_at"]) * 1000.0:
+                    continue  # bar ended before this position existed (e.g. its own signal bar)
+                if count_bar:
+                    if "t" not in bar or "T" not in bar or pos.get("opened_at") is None:
+                        continue
+                    run_stop_step = False
+                    held_now = self._closed_bars_since_open(pos, bar)
+                    new_bar_closed = held_now > int(pos["bars_held"])
+                    bars_held = max(held_now, int(pos["bars_held"]))
+                    if not new_bar_closed:
+                        continue
+                else:
+                    sub_T = int(bar.get("T") or 0)
+                    if sub_T and sub_T <= int(pos.get("_last_sub_T") or 0):
+                        continue  # this 5m sub-bar was already applied to this position
+                    if sub_T:
+                        pos["_last_sub_T"] = sub_T
+                    new_bar_closed = False
+                    bars_held = int(pos["bars_held"])
+            else:
+                bars_held = int(pos["bars_held"]) + 1
             _adv_fund = (-funding_rate_hourly if str(pos.get("side") or "LONG").upper() == "SHORT" else funding_rate_hourly)
-            if pos["lane"] == "perp" and _adv_fund > 0:
+            if pos["lane"] == "perp" and accrue_funding and _adv_fund > 0:
                 slice_fund = round(float(pos["notional_usd"]) * (_adv_fund / 12.0), 4)
                 pos["funding_usd"] = round(float(pos.get("funding_usd", 0.0)) + slice_fund, 4)
 
@@ -68,10 +117,13 @@ class MonitorAgent:
                     if not (int(pos.get("trailing_active") or 0) and self._meme_cfg()["disable_time_exit_when_trailing"]):
                         exit_reason, exit_px = "TIME_12", float(bar["c"])
             else:
-                exit_reason, exit_px, partial_evt = self._perp_step(pos, float(bar["h"]), float(bar["l"]))
+                partial_evt = None
+                if run_stop_step:
+                    exit_reason, exit_px, partial_evt = self._perp_step(pos, float(bar["h"]), float(bar["l"]))
                 if partial_evt:
                     closed_events.append(partial_evt)
-                if not exit_reason:
+                # Time / failed-breakout / stall rules are bar-close rules: only evaluate when a new bar closed
+                if not exit_reason and new_bar_closed:
                     pcfg = self._perp_cfg()
                     close_px = float(bar["c"])
                     short = str(pos.get("side") or "LONG").upper() == "SHORT"

@@ -497,6 +497,7 @@ OPTIONAL_ENTRY_FILTERS = (
     "use_perp_min_close_strength", "use_perp_max_adverse_funding", "use_meme_max_insiders_filter",
     "use_meme_max_top1_filter", "use_meme_buy_ratio_filter", "use_meme_pool_age_filter", "use_meme_vol_1h_filter",
     "use_meme_max_chase_filter", "use_meme_confluence_filter", "use_meme_rebuy_cooldown",
+    "use_perp_fresh_signal_only",
 )
 # Core safety toggles default ON when omitted.
 CORE_DEFAULT_ON = ("use_rugcheck_no_danger", "use_token2022_extension_filter")

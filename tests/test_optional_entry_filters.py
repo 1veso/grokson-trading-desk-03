@@ -91,7 +91,7 @@ class TestDefaults(Base):
         self.assertEqual(BASE["mode"], "PAPER")
         for k in OPTIONAL_ENTRY_FILTERS:
             self.assertIn(k, BASE["optional_entry_filters"], k)
-            if k in ("perp_htf_trend_filter", "use_btc_htf_trend_gate", "use_short_pullback_ema", "use_perp_adx_chop_filter", "use_perp_anti_wick_filter"):
+            if k in ("perp_htf_trend_filter", "use_btc_htf_trend_gate", "use_short_pullback_ema", "use_perp_adx_chop_filter", "use_perp_anti_wick_filter", "use_perp_fresh_signal_only"):
                 self.assertTrue(opt_filter(BASE, k), k)
             else:
                 self.assertFalse(opt_filter(BASE, k), k)

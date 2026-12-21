@@ -97,9 +97,9 @@ class TestStrategyControls(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_presets_custom_detection_and_reset(self) -> None:
-        # Default settings.yaml matches g1_hybrid
+        # Default settings.yaml matches g1_long_only (long breakouts only)
         base = load_settings()
-        self.assertEqual(controls.detect_active_preset(base), "g1_hybrid")
+        self.assertEqual(controls.detect_active_preset(base), "g1_long_only")
 
         # Activate g1_long_only
         code, res = controls.handle_control_strategy(self.db, {"preset": "g1_long_only"})
@@ -125,30 +125,31 @@ class TestStrategyControls(unittest.TestCase):
         self.assertEqual(res["active_preset"], "custom")
         self.assertTrue(res["strategy_config"]["use_early_stall_exit"])
 
-        # Reset to defaults -> clears DB overrides and returns to g1_hybrid
+        # Reset to defaults -> clears DB overrides and returns to g1_long_only (shorts stay OFF)
         code, res = controls.handle_control_strategy(self.db, {"reset": True})
         self.assertEqual(code, 200)
-        self.assertEqual(res["active_preset"], "g1_hybrid")
+        self.assertEqual(res["active_preset"], "g1_long_only")
+        self.assertFalse(res["strategy_config"]["perp_allow_shorts"])
         self.assertEqual(get_strategy_overrides(self.db), {})
         self.assertFalse(res["strategy_config"]["use_early_stall_exit"])
 
     def test_in_place_override_overlay_updates_scout_references(self) -> None:
         settings = load_settings()
         scout = ScoutAgent(self.db, settings)
-        self.assertTrue(scout.cfg.get("perp_allow_shorts", True))
+        self.assertFalse(scout.cfg.get("perp_allow_shorts", True))
         self.assertEqual(scout.cfg["perp_timeframe"], "15m")
 
         # Persist toggles in DB meta
         code, res = controls.handle_control_strategy(
             self.db,
-            {"toggles": {"perp_allow_shorts": False, "perp_timeframe": "5m", "use_midway_risk_reduction": True, "profit_aware_time_exit": False}},
+            {"toggles": {"perp_allow_shorts": True, "perp_timeframe": "5m", "use_midway_risk_reduction": True, "profit_aware_time_exit": False}},
         )
         self.assertEqual(code, 200)
         self.assertEqual(res["active_preset"], "custom")
 
         # Apply overrides in-place on live settings
         apply_strategy_overrides(settings, self.db, base_settings=load_settings())
-        self.assertFalse(scout.cfg["perp_allow_shorts"])
+        self.assertTrue(scout.cfg["perp_allow_shorts"])
         self.assertEqual(scout.cfg["perp_timeframe"], "5m")
         self.assertTrue(settings["perp_exit"]["use_midway_risk_reduction"])
         self.assertFalse(settings["perp_exit"]["profit_aware_time_exit"])
@@ -156,7 +157,7 @@ class TestStrategyControls(unittest.TestCase):
         # Reset in DB and re-apply with base_settings -> reverts in-place to S8 defaults
         controls.handle_control_strategy(self.db, {"reset": True})
         apply_strategy_overrides(settings, self.db, base_settings=load_settings())
-        self.assertTrue(scout.cfg["perp_allow_shorts"])
+        self.assertFalse(scout.cfg["perp_allow_shorts"])
         self.assertEqual(scout.cfg["perp_timeframe"], "15m")
         self.assertFalse(settings["perp_exit"]["use_midway_risk_reduction"])
         self.assertTrue(settings["perp_exit"]["profit_aware_time_exit"])

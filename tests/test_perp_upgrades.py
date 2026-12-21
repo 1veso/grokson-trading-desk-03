@@ -8,6 +8,7 @@ from agents.planner import PlannerAgent
 from agents.cost import CostGateAgent
 from agents.executor import ExecutorAgent, PaperVenueLedger
 st=load_settings(); assert st['mode']=='PAPER' and st['perp_leverage']==20
+st['scout']['perp_allow_shorts']=True  # this script tests both sides explicitly
 for _k in ('perp_htf_trend_filter','reject_late_breakouts','use_perp_min_breakout_bp','use_perp_min_body_ratio','use_perp_min_close_strength','use_perp_max_adverse_funding'): st['optional_entry_filters'][_k]=True  # optional perp filters: enable explicitly to test them
 st['optional_entry_filters']['use_btc_htf_trend_gate']=False
 st['optional_entry_filters']['use_short_pullback_ema']=False
