@@ -895,6 +895,37 @@
     0% { transform: translateX(0); }
     100% { transform: translateX(-100%); }
   }
+
+  /* ==================== MOBILE / NARROW RESPONSIVE ==================== */
+  @media (max-width: 900px) {
+    html, body { height: auto; min-height: 100%; overflow-x: hidden; overflow-y: auto; max-width: 100%; touch-action: pan-y; overscroll-behavior-x: none; }
+    .hud-shell { width: 100%; max-width: 100vw; height: auto; min-height: 100vh; display: flex; flex-direction: column; padding: 10px; overflow-x: hidden; }
+    .hud-shell > *, .main-grid > *, .col-stack > *, .bottom-grid > *, .top-bar > *, .tape-body > * { min-width: 0; max-width: 100%; }
+    .top-bar { grid-template-columns: 1fr; padding: 8px 12px; gap: 8px; height: auto; }
+    .brand-block, .hero-metrics, .controls-block { flex-wrap: wrap; min-width: 0; }
+    .hero-metrics { gap: 8px; }
+    .main-grid, .bottom-grid { grid-template-columns: 1fr; }
+    .col-stack { min-height: 0; }
+    .eq-panel { flex: none; height: 230px; }
+    .pos-panel { flex: none; min-height: 200px; max-height: 420px; }
+    .radar-panel { flex: none; }
+    .radar-wrap { flex: none; width: 100%; max-width: 340px; aspect-ratio: 1 / 1; height: auto; margin: 0 auto; }
+    .meme-panel { flex: none; }
+    .tape-panel, .copy-panel { min-height: 260px; max-height: 460px; }
+    .tape-body { grid-template-columns: 1fr; }
+    .tape-table-wrap, .copy-body { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+    .sig-table { min-width: 100%; }
+    .ribbon { flex: none; }
+  }
+  @media (max-width: 600px) {
+    .hud-shell { padding: 10px; gap: 10px; }
+    .panel-hdr { flex-wrap: wrap; gap: 4px; }
+    .panel-title { letter-spacing: 1px; flex-wrap: wrap; }
+    .breakers-strip { grid-template-columns: repeat(2, 1fr); }
+    .meme-stats-row, .tripwire-grid { grid-template-columns: repeat(2, 1fr); }
+    .brand-title { font-size: 18px; }
+    .reasons-box { border-left: none; }
+  }
 </style>
 </head>
 <body>
@@ -1493,8 +1524,16 @@
 
     // X-axis time labels
     ctx.fillStyle = "#7eb8d6";
-    ctx.fillText(fmtCetTime(pts[0].ts), padL, h - 5);
-    ctx.fillText(fmtCetTime(pts[pts.length - 1].ts) + " CET", w - padR - 74, h - 5);
+    ctx.save();
+    ctx.textAlign = "left";
+    const xL = fmtCetTime(pts[0].ts);
+    const xR = fmtCetTime(pts[pts.length - 1].ts) + " CET";
+    const wL = ctx.measureText(xL).width;
+    const wR = ctx.measureText(xR).width;
+    if (padL + wL + 10 < w - padR - wR) ctx.fillText(xL, padL, h - 5);
+    ctx.textAlign = "right";
+    ctx.fillText(xR, w - padR, h - 5);
+    ctx.restore();
   }
 
   // ==================== 4. HOLOGRAPHIC 8-AGENT NEURAL RADAR ====================
