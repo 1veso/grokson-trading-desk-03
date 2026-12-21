@@ -100,6 +100,18 @@ def record_monitor_tick(db: DeskDB, gap_s: float, duration_s: float, now_ts: Opt
     return telemetry
 
 
+
+def refresh_perp_book(sym: str, books: Dict[str, Any]):
+    """Fetch a fresh Hyperliquid L2 book for sym; fall back to the cached snapshot on error."""
+    try:
+        book = hl_l2_book(sym)
+        books[sym] = book
+        return book
+    except Exception as exc:
+        log.warning("Perp book refresh failed for %s, using cached snapshot: %s", sym, exc)
+        return books.get(sym)
+
+
 class _Obj(dict):
     """dict with attribute access (OPEN alert formatting)."""
     __getattr__ = dict.get
@@ -373,7 +385,10 @@ class TradingDeskDaemon:
                 ver = self.verifier.verify_perp(sym, by_coin)
                 if ver["decision"] != "PASS":
                     continue
-                book = books[sym]
+                # Refresh L2 right before Cost Gate: the top-of-cycle snapshot is ~20-25s old after scanning
+                book = refresh_perp_book(sym, books)
+                if book is None:
+                    continue
                 side = cand.get("side", "LONG")
                 if side == "SHORT":
                     entry_est = book["best_bid"] or cand["close_price"]

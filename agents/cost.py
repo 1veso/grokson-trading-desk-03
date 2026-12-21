@@ -144,7 +144,7 @@ class CostGateAgent:
         first = self.evaluate_meme_live(symbol, mint, desired_usd, reward_bp=reward_bp)
         if first["passed"] or "NO_SELL_QUOTE" in str(first.get("reason", "")) or "NO_BUY_QUOTE" in str(first.get("reason", "")):
             return {**first, "resized": False}
-        for frac in (0.75, 0.50, 0.25):
+        for frac in (0.75, 0.50, 0.25, 0.15, 0.10, 0.05):
             cand_usd = round(desired_usd * frac, 2)
             if cand_usd < 25.0:
                 break
