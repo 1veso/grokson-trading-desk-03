@@ -68,5 +68,46 @@ class MemeResize(unittest.TestCase):
         self.assertTrue(r["reason"].startswith("exit_impact"))
 
 
+LIVE_CFG = {"max_quote_age_s": 10, "liquid_full_cycle_bp": 30, "max_cost_share_of_reward": 0.20,
+            "meme_max_cost_share_of_reward": 0.30, "meme_full_cycle_bp": 350, "meme_exit_impact_pct": 2.0}
+
+
+class LiveGate(Gate):
+    def __init__(self):
+        self.db = None; self.settings = {"cost_gate": LIVE_CFG}; self.cfg = LIVE_CFG
+    def _record(self, lane, sym, size, *a):
+        return {"lane": lane, "size_usd": size, "total_cycle_bp": a[-3], "passed": a[-2], "reason": a[-1]}
+
+
+class MemePumpSwapCosts(unittest.TestCase):
+    def ev(self, loss, impact, reward=1200.0):
+        rt = lambda mint, size: {"ok": True, "round_trip_loss_bp": loss, "sell_impact_pct": impact}
+        with mock.patch.object(costmod, "jupiter_round_trip", rt):
+            return LiveGate().evaluate_meme_live("X", "mint", 200.0, reward_bp=reward)
+
+    def test_spepe_passes(self):
+        self.assertTrue(self.ev(253.3, 1.48)["passed"])
+
+    def test_misanthropic_passes(self):
+        self.assertTrue(self.ev(283.9, 0.51)["passed"])
+
+    def test_illiquid_trap_blocks(self):
+        r = self.ev(610.5, 3.12)
+        self.assertFalse(r["passed"]); self.assertTrue(r["reason"].startswith("exit_impact"))
+
+    def test_default_reward_is_1200(self):
+        rt = lambda mint, size: {"ok": True, "round_trip_loss_bp": 253.3, "sell_impact_pct": 1.48}
+        with mock.patch.object(costmod, "jupiter_round_trip", rt):
+            self.assertTrue(LiveGate().find_largest_passing_meme_size("X", "mint", 200.0)["passed"])
+
+    def test_perp_still_020_share(self):
+        g = LiveGate(); b = mkbook(0.2)
+        total = g.evaluate_perp("BTC", b, 500, reward_bp=100000.0)["total_cycle_bp"]
+        self.assertGreater(total, 0)
+        r = g.evaluate_perp("BTC", b, 500, reward_bp=total / 0.25)  # 25% share: ok for memes, not perps
+        self.assertFalse(r["passed"]); self.assertTrue(r["reason"].startswith("cost_share"))
+        self.assertTrue(g.evaluate_perp("BTC", b, 500, reward_bp=total / 0.15)["passed"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -111,7 +111,7 @@ class CostGateAgent:
         symbol: str,
         mint: str,
         size_usd: float,
-        reward_bp: float = 500.0,
+        reward_bp: float = 1200.0,
         network_priority_usd: float = 0.08,
     ) -> Dict[str, Any]:
         """Page 5: Live Jupiter buy + reverse sell quote check with BLOCK:NO_SELL_QUOTE handling."""
@@ -122,7 +122,7 @@ class CostGateAgent:
         total_cycle_bp = rt["round_trip_loss_bp"] + net_bp
         cap_bp = float(self.cfg["meme_full_cycle_bp"])
         max_exit = float(self.cfg["meme_exit_impact_pct"])
-        max_share = float(self.cfg["max_cost_share_of_reward"])
+        max_share = float(self.cfg.get("meme_max_cost_share_of_reward", self.cfg["max_cost_share_of_reward"]))
         cost_share = (total_cycle_bp / reward_bp) if reward_bp > 0 else 1.0
 
         passed, reason = True, "PASS"
@@ -138,7 +138,7 @@ class CostGateAgent:
         return res
 
     def find_largest_passing_meme_size(
-        self, symbol: str, mint: str, desired_usd: float, reward_bp: float = 500.0
+        self, symbol: str, mint: str, desired_usd: float, reward_bp: float = 1200.0
     ) -> Dict[str, Any]:
         """Auto resize-down for Solana memes using live Jupiter buy + reverse-sell quotes."""
         first = self.evaluate_meme_live(symbol, mint, desired_usd, reward_bp=reward_bp)
@@ -173,7 +173,7 @@ class CostGateAgent:
         total_cycle_bp = book_impact_bp + fees_bp
         cap_bp = float(self.cfg["meme_full_cycle_bp"])
         max_exit = float(self.cfg["meme_exit_impact_pct"])
-        max_share = float(self.cfg["max_cost_share_of_reward"])
+        max_share = float(self.cfg.get("meme_max_cost_share_of_reward", self.cfg["max_cost_share_of_reward"]))
         cost_share = (total_cycle_bp / reward_bp) if reward_bp > 0 else 1.0
         passed, reason = True, "PASS"
         if sell_impact_pct > max_exit:

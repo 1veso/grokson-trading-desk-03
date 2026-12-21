@@ -528,7 +528,11 @@ class TradingDeskDaemon:
             desired_usd = (min(meme_cap, float(planned.get("notional_usd") or 0.0)) or meme_cap) * macro_mult
         except Exception:
             desired_usd = meme_cap * macro_mult
-        cg = self.cost_gate.find_largest_passing_meme_size(sym, mint, desired_usd)
+        close_px = float(cand.get("close_price") or 0.0)
+        sig_low = float(cand.get("signal_low") or 0.0)
+        r_bp = (abs(close_px - sig_low) / close_px * 10000.0) if (close_px > 0 and sig_low > 0) else 400.0
+        meme_reward_bp = max(1200.0, 2.0 * r_bp)
+        cg = self.cost_gate.find_largest_passing_meme_size(sym, mint, desired_usd, reward_bp=meme_reward_bp)
         if not cg["passed"]:
             self._record_copy_outcome(cand, "BLOCKED", f"cost_gate:{cg.get('reason') or 'failed'}")
             return False

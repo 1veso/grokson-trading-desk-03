@@ -67,9 +67,10 @@ scout:
 cost_gate:
   max_quote_age_s: 10
   liquid_full_cycle_bp: 25
-  meme_full_cycle_bp: 220
-  meme_exit_impact_pct: 1.5
+  meme_full_cycle_bp: 350
+  meme_exit_impact_pct: 2.0
   max_cost_share_of_reward: 0.20
+  meme_max_cost_share_of_reward: 0.30
 
 reentry_cooldown_min: 60
 meme_no_rebuy_after_exit_hours: 24
