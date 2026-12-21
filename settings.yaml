@@ -39,10 +39,10 @@ exits:
 
 scout:
   refresh: "5m"
-  preceding_bars: 20
-  rel_vol_min: 2.0
+  preceding_bars: 12
+  rel_vol_min: 1.4
   perp_min_breakout_bp: 10.0
-  perp_min_close_strength: 0.70
+  perp_min_close_strength: 0.60
   perp_min_body_ratio: 0.45
   reject_late_breakouts: true
   meme_min_buy_ratio: 0.58
@@ -66,8 +66,8 @@ scout:
 cost_gate:
   max_quote_age_s: 10
   liquid_full_cycle_bp: 25
-  meme_full_cycle_bp: 100
-  meme_exit_impact_pct: 1.0
+  meme_full_cycle_bp: 220
+  meme_exit_impact_pct: 1.5
   max_cost_share_of_reward: 0.20
 
 reentry_cooldown_min: 60
