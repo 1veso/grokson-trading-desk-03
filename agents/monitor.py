@@ -233,10 +233,17 @@ class MonitorAgent:
     # ---------- trailing-stop engine ----------
     def _meme_cfg(self) -> Dict[str, Any]:
         c = dict(self.settings.get("meme_exit") or {})
-        return {"trail_activation_r": float(c.get("trail_activation_r", 1.5)), "trail_pct": float(c.get("trail_pct", 12.0)),
-                "partial_take_r": float(c.get("partial_take_r", 2.0)), "partial_take_pct": float(c.get("partial_take_pct", 40.0)),
+        partial_r = c.get("partial_take_r", c.get("partial_r", 2.5))
+        if "partial_take_pct" in c:
+            partial_pct = float(c["partial_take_pct"])
+        elif "partial_fraction" in c:
+            partial_pct = float(c["partial_fraction"]) * 100.0
+        else:
+            partial_pct = 25.0
+        return {"trail_activation_r": float(c.get("trail_activation_r", 1.5)), "trail_pct": float(c.get("trail_pct", 18.0)),
+                "partial_take_r": float(partial_r), "partial_take_pct": partial_pct,
                 "c_trail_pct": float(c.get("ab_shadow_c_trail_pct", 15.0)), "c_tight_trail_pct": float(c.get("ab_shadow_c_tight_trail_pct", 10.0)),
-                "tight_trail_r": float(c.get("tight_trail_r", 4.0)), "tight_trail_pct": float(c.get("tight_trail_pct", 10.0)),
+                "tight_trail_r": float(c.get("tight_trail_r", 4.0)), "tight_trail_pct": float(c.get("tight_trail_pct", 14.0)),
                 "disable_time_exit_when_trailing": str(c.get("disable_time_exit_when_trailing", True)).lower() in ("true", "1", "yes")}
 
     def _perp_cfg(self) -> Dict[str, Any]:
@@ -315,7 +322,7 @@ class MonitorAgent:
         return max(abs(float(pos["entry_price"]) - init), 1e-12)
 
     def _meme_step(self, pos: Dict[str, Any], hi: float, lo: float):
-        """Meme Strategy A: BE+trail at +1.5R, bank partial_take_pct at +2R, trail rest trail_pct (tight above +4R)."""
+        """Meme Strategy A: BE+trail at +1.5R, bank partial_take_pct at +partial_take_r, trail rest trail_pct (tight above +4R)."""
         if pos.get("initial_stop_price") is None:
             pos["initial_stop_price"] = float(pos["stop_price"])
         cfg = self._meme_cfg()

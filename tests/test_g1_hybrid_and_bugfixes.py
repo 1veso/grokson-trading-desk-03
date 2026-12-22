@@ -111,7 +111,7 @@ class TestSettingsAndSafety(unittest.TestCase):
         self.assertAlmostEqual(float(sc["perp_stop_min_pct"]), 0.010, places=6)
         self.assertAlmostEqual(float(sc["perp_stop_max_pct"]), 0.030, places=6)
         self.assertAlmostEqual(float(sc["perp_atr_stop_mult"]), 1.5, places=6)
-        self.assertAlmostEqual(float(sc["meme_stop_pct"]), 0.08, places=6)
+        self.assertAlmostEqual(float(sc["meme_stop_pct"]), 0.06, places=6)
         self.assertEqual(int(s["exits"]["time_bars"]), 24)
         self.assertAlmostEqual(float(s["hl_taker_fee_bp"]), 4.5, places=6)
 
@@ -231,7 +231,7 @@ class TestG1HybridScout(unittest.TestCase):
             "txns": {"m5": {"buys": 10, "sells": 2}},
         }
         res = self.scout.evaluate_meme_pool("M8STOP", "Mint1111111111111111111111111111111111111111", pair)
-        self.assertAlmostEqual(res["signal_low"], 0.92, places=6)
+        self.assertAlmostEqual(res["signal_low"], 0.94, places=6)
 
 
 class TestBugfixes123(unittest.TestCase):

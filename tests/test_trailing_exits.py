@@ -7,6 +7,8 @@ import ab_shadow
 st=load_settings(); assert st['mode']=='PAPER'; st.setdefault('perp_exit', {})['perp_stop_slippage_bp'] = 0.0
 # legacy 50%/1R perp profile pinned here; stepped runner trail is covered in test_perp_stepped_trail.py
 st['perp_exit'].update({'partial_fraction':0.5,'runner_trail_r':1.0,'early_trail_r':1.0,'breakeven_offset_r':0.0,'trail_activation_r':1.4,'tight_trail_r':99.0})
+# legacy 40%@2R + 12%/10% meme profile pinned here; tuned 25%@2.5R + 18%/14% is covered in test_meme_exit_tuning.py
+st['meme_exit'].update({'partial_take_r':2.0,'partial_take_pct':40.0,'trail_pct':12.0,'tight_trail_pct':10.0})
 tmp=tempfile.mkdtemp(); db=DeskDB(os.path.join(tmp,'t.db')); db.init_schema()
 gov=RiskGovernor(db,st); mon=MonitorAgent(db,gov,st)
 def openpos(pid,lane,side,entry,stop,target,qty,fees=0.5,slip=0.2):

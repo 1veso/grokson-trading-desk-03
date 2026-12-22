@@ -640,9 +640,15 @@ class TradingDeskDaemon:
             )
             from server import compute_position_leverage
             _lev = compute_position_leverage("meme", float(tkt.notional_usd), self.gov.get_equity(), float(self.settings.get("perp_leverage", 20)))
+            _mcfg = self.settings.get("meme_exit") or {}
+            _mpct = float(_mcfg.get("partial_take_pct", 25.0))
+            _mr = float(_mcfg.get("partial_take_r", 2.5))
+            _mt = float(_mcfg.get("trail_pct", 18.0))
+            _mtt = float(_mcfg.get("tight_trail_pct", 14.0))
+            _mtr = float(_mcfg.get("tight_trail_r", 4.0))
             self.tg.send_message(
                 f"[{mode_lbl}] OPEN LONG {sym} {trig_tag}{smart_tag} (meme) @ ${tkt.entry_price:.6g} | "
-                f"Stop ${tkt.stop_price:.6g} | 40% @2R + trail -12% (-10% >4R) | "
+                f"Stop ${tkt.stop_price:.6g} | {_mpct:.0f}% @{_mr:g}R + trail -{_mt:.0f}% (-{_mtt:.0f}% >{_mtr:g}R) | "
                 f"Buyers(15m): {conf['distinct_buyers']} | Smart hits: {conf['smart_hits']}{cs_info} | "
                 f"Notional ${tkt.notional_usd:,.2f} | Risk ${tkt.risk_usd:.2f} | "
                 f"Lev: {_lev['applied_leverage']:.2f}x (1x spot)"
@@ -729,7 +735,7 @@ class TradingDeskDaemon:
         return executed
 
     def poll_meme_tripwires(self) -> None:
-        """Poll open Solana meme positions every 20s: dev wallet -> top-10 holders -> pool liquidity."""
+        """Poll open Solana meme positions (default every 10s via meme_exit.monitor_interval_s): dev wallet -> top-10 holders -> pool liquidity."""
         meme_positions = [p for p in self.monitor.active_positions.values() if p.get("lane") == "meme"]
         for p in meme_positions:
             snap = json.loads(p["wallet_snap_json"]) if p.get("wallet_snap_json") else {}
@@ -763,11 +769,11 @@ class TradingDeskDaemon:
         mode_lbl = self.settings.get("mode", "PAPER")
         for e in ([evt["partial_evt"]] if evt.get("partial_evt") else []) + [evt]:
             if e.get("partial"):
-                frac = float(e.get("fraction") or 0.4)
                 cfg = self.settings.get("meme_exit") or {}
+                frac = float(e.get("fraction") or (float(cfg.get("partial_take_pct", 25.0)) / 100.0))
                 self.tg.send_message(
-                    f"[{mode_lbl}] PARTIAL {frac:.0%} @ 2R {e['symbol']} (meme) | Exit ${e['exit_price']:.6g} | Realized ${e['net_pnl_usd']:+.2f} | "
-                    f"Remaining {1 - frac:.0%} trailing {float(cfg.get('trail_pct', 12)):.0f}% (-{float(cfg.get('tight_trail_pct', 10)):.0f}% >4R), stop ${e['new_stop']:.6g} | Equity ${self.gov.get_equity():,.2f}")
+                    f"[{mode_lbl}] PARTIAL {frac:.0%} @ {float(cfg.get('partial_take_r', 2.5)):g}R {e['symbol']} (meme) | Exit ${e['exit_price']:.6g} | Realized ${e['net_pnl_usd']:+.2f} | "
+                    f"Remaining {1 - frac:.0%} trailing {float(cfg.get('trail_pct', 18)):.0f}% (-{float(cfg.get('tight_trail_pct', 14)):.0f}% >{float(cfg.get('tight_trail_r', 4)):g}R), stop ${e['new_stop']:.6g} | Equity ${self.gov.get_equity():,.2f}")
             else:
                 self.tg.send_message(f"[{mode_lbl}] CLOSE {e['symbol']} (meme) {e['exit_reason']} @ ${e['exit_price']:.6g} | net=${e['net_pnl_usd']:+.2f}")
 
@@ -817,8 +823,10 @@ class TradingDeskDaemon:
 
         last_hb = time.time()
         last_meme_poll = time.time()
+        last_vel_poll = time.time()
         last_bar_slot = int(time.time() // 300)
         copy_poll_interval = float((self.settings.get("copy_signals") or {}).get("poll_interval_s", 60.0))
+        meme_poll_interval = max(2.0, float((self.settings.get("meme_exit") or {}).get("monitor_interval_s", 10.0)))
         while _RUNNING:
             now = time.time()
             # Refresh monitor heartbeat immediately if >=20s elapsed (including right after VM resume)
@@ -839,19 +847,20 @@ class TradingDeskDaemon:
                 self._last_kolscan_check_ts = time.time()
             if not _RUNNING:
                 break
-            # 20s Solana meme wallet/LP rug-tripwire poll + stall telemetry
-            if now - last_meme_poll >= 20.0:
+            # Fast Solana meme stop & rug-tripwire poll (default 10s via meme_exit.monitor_interval_s) + stall telemetry
+            if now - last_meme_poll >= meme_poll_interval:
                 _gap_s = now - last_meme_poll
                 _t0 = time.time()
                 if any(p.get("lane") == "meme" for p in self.monitor.active_positions.values()):
                     self.poll_meme_tripwires()
                 else:
                     self.poll_ab_orphans(bar=False)
-                if _RUNNING:
+                if _RUNNING and (now - last_vel_poll >= 20.0):
                     try:
                         self.poll_meme_velocity()
                     except Exception as exc:
                         log.warning("Fast 1m velocity poll error: %s", exc)
+                    last_vel_poll = time.time()
                 _dur_s = time.time() - _t0
                 record_monitor_tick(self.db, _gap_s, _dur_s, now_ts=time.time())
                 last_meme_poll = time.time()

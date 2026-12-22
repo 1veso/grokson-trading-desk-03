@@ -597,7 +597,7 @@ def build_strategy_config(
         "short_pullback_ema_period": int(scout_cfg.get("short_pullback_ema_period", 20)),
         "htf_timeframe": str(scout_cfg.get("htf_timeframe", "1h")),
         "hl_taker_fee_bp": float(settings.get("hl_taker_fee_bp", 4.5)),
-        "meme_stop_pct": round(float(scout_cfg.get("meme_stop_pct", 0.08)) * 100.0, 2),
+        "meme_stop_pct": round(float(scout_cfg.get("meme_stop_pct", 0.06)) * 100.0, 2),
         "max_same_side_perps": int(settings.get("max_same_side_perps", 3)),
         "max_open_perps": int((settings.get("open_positions_max_by_lane") or {}).get("perp", settings.get("open_positions_max", 6))),
         "pause_at_daily_loss_pct": daily_loss_limit_pct,

@@ -65,7 +65,7 @@ scout:
   perp_atr_stop_mult: 1.5
   perp_stop_min_pct: 0.010
   perp_stop_max_pct: 0.030
-  meme_stop_pct: 0.08
+  meme_stop_pct: 0.06
   perp_min_adx: 18.0
   perp_adx_period: 14
   perp_max_breakout_wick_ratio: 0.45
@@ -142,12 +142,13 @@ meme_confluence:
   max_tx_per_day: 250
 
 meme_exit:
-  partial_take_r: 2.0
-  partial_take_pct: 40.0
+  monitor_interval_s: 10
+  partial_take_r: 2.5
+  partial_take_pct: 25.0
   trail_activation_r: 1.5
-  trail_pct: 12.0
+  trail_pct: 18.0
   tight_trail_r: 4.0
-  tight_trail_pct: 10.0
+  tight_trail_pct: 14.0
   disable_time_exit_when_trailing: true
   ab_shadow_c_enabled: true
   ab_shadow_c_trail_pct: 15.0

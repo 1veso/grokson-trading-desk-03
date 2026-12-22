@@ -413,7 +413,7 @@ class ScoutAgent:
             "vol_1h": round(vol_1h, 2),
             "bar_ts": int(time.time() * 1000),
             "close_price": px,
-            "signal_low": round(px * (1.0 - float(self.cfg.get("meme_stop_pct", 0.08))), 10),
+            "signal_low": round(px * (1.0 - float(self.cfg.get("meme_stop_pct", 0.06))), 10),
             "breakout_high": round(px * 0.99, 10),
             "rel_vol": round(rel_vol, 3),
             "spread_bp": 0.0,
