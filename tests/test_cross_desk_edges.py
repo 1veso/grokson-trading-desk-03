@@ -244,9 +244,14 @@ class TestCrossDeskEdges(unittest.TestCase):
         self.assertEqual(reg_off["btc_close"], 90000.0)
         self.assertEqual(reg_off["sma20"], 99500.0)
 
-        self.assertAlmostEqual(feeds.macro_regime_size_mult(self.settings, "perp", "LONG", reg_off), 0.5)
-        self.assertAlmostEqual(feeds.macro_regime_size_mult(self.settings, "meme", "LONG", reg_off), 0.5)
-        self.assertAlmostEqual(feeds.macro_regime_size_mult(self.settings, "perp", "SHORT", reg_off), 1.0)
+        halving = {"macro_regime": {"enabled": True, "risk_off_long_mult": 0.5, "risk_off_meme_mult": 0.5}}
+        self.assertAlmostEqual(feeds.macro_regime_size_mult(halving, "perp", "LONG", reg_off), 0.5)
+        self.assertAlmostEqual(feeds.macro_regime_size_mult(halving, "meme", "LONG", reg_off), 0.5)
+        self.assertAlmostEqual(feeds.macro_regime_size_mult(halving, "perp", "SHORT", reg_off), 1.0)
+        # Live settings.yaml: risk-off halving disabled -> full size everywhere
+        for lane, side in (("perp", "LONG"), ("perp", "SHORT"), ("meme", "LONG")):
+            self.assertAlmostEqual(feeds.macro_regime_size_mult(self.settings, lane, side, reg_off), 1.0)
+            self.assertAlmostEqual(feeds.macro_regime_size_mult(self.settings, lane, side, {"regime": "RISK_OFF"}), 1.0)
 
         # RISK_ON: 19 days @ 90k, latest day @ 105k -> SMA20 = 90.75k <= 105k
         bars_on = [{"c": 90000.0} for _ in range(19)] + [{"c": 105000.0}]

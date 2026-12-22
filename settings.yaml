@@ -154,10 +154,10 @@ meme_exit:
   ab_shadow_c_tight_trail_pct: 10.0
 
 macro_regime:
-  enabled: true
+  enabled: false
   btc_sma_days: 20
-  risk_off_long_mult: 0.5
-  risk_off_meme_mult: 0.5
+  risk_off_long_mult: 1.0
+  risk_off_meme_mult: 1.0
   risk_off_short_mult: 1.0
 
 perp_exit:
