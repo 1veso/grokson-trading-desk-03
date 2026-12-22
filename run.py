@@ -405,6 +405,11 @@ class TradingDeskDaemon:
                 log.warning("Meme scan error (%s): %s", mint[:8], exc)
 
         # Check RPC health breaker (#8)
+        # Meme-lane only (never pauses perps). HUD reset clears the cumulative counters.
+        if self.db.get_meta("rpc_reset_requested", "0") == "1":
+            from feeds import reset_rpc_stats
+            reset_rpc_stats()
+            self.db.set_meta("rpc_reset_requested", "0")
         self.gov.set_rpc_breaker(get_rpc_health()["high_error_rate"])
 
         top3 = self.scout.select_top_candidates(candidates, top_k=3)

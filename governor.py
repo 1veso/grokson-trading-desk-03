@@ -243,6 +243,15 @@ class RiskGovernor:
         if high_err:
             self.db.log_event("governor", "CIRCUIT_BREAKER", "Breaker #8: High Solana RPC error rate -> meme lane paused", level="WARN")
 
+    def reset_rpc_breaker(self, source: str = "hud") -> bool:
+        """Clear ONLY the meme-lane Solana RPC breaker (global breakers untouched) and ask the
+        runner to reset its cumulative in-process RPC error counters so it doesn't instantly re-trip."""
+        was = self.db.get_meta("lane_paused_meme_rpc", "0") == "1"
+        self.db.set_meta("lane_paused_meme_rpc", "0")
+        self.db.set_meta("rpc_reset_requested", "1")
+        self.db.log_event("governor", "CIRCUIT_BREAKER", f"Breaker #8: Solana RPC breaker reset via {source} (was_tripped={was}) -> meme lane re-enabled", level="WARN")
+        return was
+
     def clear_all_breakers(self) -> None:
         for k in (
             "breaker_daily_loss", "breaker_duplicate_order", "breaker_balance_mismatch",

@@ -1058,6 +1058,10 @@ class DeskHandler(BaseHTTPRequestHandler):
             gov.clear_kill()
             self._send_json({"ok": True, "killed": False})
             return
+        if parsed.path in ("/api/breaker/reset", "/api/control/reset-rpc"):
+            was = gov.reset_rpc_breaker("hud")
+            self._send_json({"ok": True, "breaker": "solana_rpc", "was_tripped": was})
+            return
         if parsed.path in ("/api/control/lift-daily-loss", "/api/control/lift_daily_loss"):
             try:
                 body = self._read_json_body()

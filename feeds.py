@@ -37,6 +37,12 @@ def _to_timeout(t: float) -> Tuple[float, float]:
 _RPC_STATS = {"calls": 0, "errors": 0, "consecutive_errors": 0}
 
 
+def reset_rpc_stats() -> None:
+    _RPC_STATS["calls"] = 0
+    _RPC_STATS["errors"] = 0
+    _RPC_STATS["consecutive_errors"] = 0
+
+
 def get_rpc_health() -> Dict[str, Any]:
     calls = _RPC_STATS["calls"]
     errs = _RPC_STATS["errors"]

@@ -4545,7 +4545,7 @@
     $("breakersStrip").innerHTML = brks.map(b => {
       const isDl = b.id === "daily_loss";
       const suffix = b.active ? (isDl ? "TRIP · TAP TO LIFT" : "TRIP") : "OK";
-      return `<div class="brk-chip ${b.active ? "tripped" : ""} ${isDl ? "brk-clickable" : ""}" ${isDl ? 'data-breaker-id="daily_loss" role="button" tabindex="0" title="Tap to inspect or lift Daily Loss Limit"' : ""}>${b.label}: ${suffix}</div>`;
+      return `<div class="brk-chip ${b.active ? "tripped" : ""} ${isDl ? "brk-clickable" : ""}" ${isDl ? 'data-breaker-id="daily_loss" role="button" tabindex="0" title="Tap to inspect or lift Daily Loss Limit"' : ""}>${b.label}: ${suffix}</div>` + (b.id === "solana_rpc" ? '<button type="button" class="brk-chip brk-clickable tripped" data-rpc-reset="1" title="Reset Solana RPC breaker (meme lane only)">⟳ RESET RPC</button>' : "");
     }).join("");
 
     // Solana 20s Meme Telemetry
@@ -5736,6 +5736,13 @@
       if (closingId) return;
       haptic("tap");
       openClosePositionModal(closeBtn.dataset.closeId);
+      return;
+    }
+    const rpcBtn = e.target.closest && e.target.closest('[data-rpc-reset]');
+    if (rpcBtn) {
+      rpcBtn.textContent = "RESETTING…";
+      fetch("/api/breaker/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+        .then(() => (typeof pollState === "function" ? pollState() : null)).catch(() => {});
       return;
     }
     const dlChip = e.target.closest && e.target.closest('[data-breaker-id="daily_loss"]');
