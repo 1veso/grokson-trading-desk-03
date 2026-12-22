@@ -334,14 +334,14 @@ def build_live_state() -> Dict[str, Any]:
         meta = {r["key"]: r["value"] for r in meta_rows}
         apply_strategy_overrides(settings, meta)
 
-        # Open positions + stop order status
+        # Open/active positions + stop order status (all non-CLOSED rows, newest first)
         pos_rows = conn.execute(
             """
             SELECT p.*, o.status AS stop_order_status
             FROM positions p
             LEFT JOIN orders o ON o.cloid = p.stop_cloid
-            WHERE p.status IN ('OPEN', 'UNPRICED')
-            ORDER BY p.opened_at ASC
+            WHERE UPPER(COALESCE(p.status, '')) != 'CLOSED'
+            ORDER BY p.opened_at DESC, p.rowid DESC
             """
         ).fetchall()
 
@@ -437,15 +437,30 @@ def build_live_state() -> Dict[str, Any]:
     total_open_risk_pct = 0.0
     any_unarmed_stop = False
 
+    def _safe_copy_meta(raw: Any) -> Dict[str, Any]:
+        if not raw:
+            return {"copy_tag": None, "copy_signal_wallets": 0}
+        try:
+            d = json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(d, dict):
+                return {"copy_tag": None, "copy_signal_wallets": 0}
+            return {
+                "copy_tag": d.get("copy_tag"),
+                "copy_signal_wallets": int(d.get("copy_signal_wallets") or 0),
+            }
+        except Exception:
+            return {"copy_tag": None, "copy_signal_wallets": 0}
+
     for r in pos_rows:
-        sym = str(r["symbol"]).upper()
+        sym = str(r["symbol"] or "").upper()
         clean_sym = sym.replace("-PERP", "").replace("-USD", "")
-        entry_px = float(r["entry_price"])
-        stop_px = float(r["stop_price"])
-        target_px = float(r["target_price"])
-        qty = float(r["qty"])
+        entry_px = float(r["entry_price"] or 0.0)
+        stop_px = float(r["stop_price"] or 0.0)
+        target_px = float(r["target_price"] or 0.0)
+        qty = float(r["qty"] or 0.0)
         r_unit = float(r["r_unit"] or 0.0)
         side = str(r["side"] or "LONG").upper()
+        pos_status = str(r["status"] or "OPEN").upper()
         # Hyperliquid perp mids apply ONLY to perp-lane positions; a Solana meme
         # sharing a ticker (WIF, PUMP, ...) must never be marked at the perp price.
         if str(r["lane"] or "").lower() == "perp":
@@ -502,14 +517,10 @@ def build_live_state() -> Dict[str, Any]:
             "entry_pct": round(max(0.0, min(100.0, entry_pct)), 2),
             "bars_held": int(r["bars_held"] or 0),
             "max_bars": int(r["max_bars"] or 12),
+            "status": pos_status,
             "stop_status": stop_status,
             "opened_at": float(r["opened_at"] or 0.0),
-            **(lambda raw: (
-                lambda d: {
-                    "copy_tag": d.get("copy_tag"),
-                    "copy_signal_wallets": int(d.get("copy_signal_wallets") or 0),
-                }
-            )(json.loads(raw) if raw else {}))(r["wallet_snap_json"] if "wallet_snap_json" in r.keys() else ""),
+            **_safe_copy_meta(r["wallet_snap_json"] if "wallet_snap_json" in r.keys() else ""),
         })
 
     realized_equity = float(meta.get("paper_equity", str(start_equity)))
@@ -935,7 +946,7 @@ class DeskHandler(BaseHTTPRequestHandler):
                 open_pos = [
                     dict(r)
                     for r in conn.execute(
-                        "SELECT id, symbol, lane, entry_price, stop_price, target_price, qty, bars_held, status, peak_price, trailing_active, partial_taken FROM positions WHERE status='OPEN'"
+                        "SELECT id, symbol, lane, entry_price, stop_price, target_price, qty, bars_held, status, peak_price, trailing_active, partial_taken FROM positions WHERE UPPER(COALESCE(status, '')) != 'CLOSED' ORDER BY opened_at DESC, rowid DESC"
                     ).fetchall()
                 ]
             snapshot = json.loads(SNAPSHOT_FILE.read_text(encoding="utf-8")) if SNAPSHOT_FILE.exists() else {}

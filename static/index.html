@@ -422,10 +422,17 @@
     flex-direction: column;
     gap: 8px;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 246, 255, 0.55) rgba(0, 246, 255, 0.08);
   }
+  .pos-list::-webkit-scrollbar { width: 6px; }
+  .pos-list::-webkit-scrollbar-track { background: rgba(0, 246, 255, 0.06); }
+  .pos-list::-webkit-scrollbar-thumb { background: rgba(0, 246, 255, 0.45); border-radius: 3px; }
 
   .pos-card {
     position: relative;
+    flex-shrink: 0;
     padding: 8px 11px;
     background: linear-gradient(135deg, rgba(0, 246, 255, 0.08), rgba(6, 12, 32, 0.92) 55%, rgba(255, 31, 143, 0.08));
     border: 1px solid rgba(0, 246, 255, 0.42);
@@ -441,12 +448,15 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     margin-bottom: 5px;
   }
   .pos-id {
     display: flex;
     align-items: center;
-    gap: 7px;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: 6px;
   }
   .pos-side {
     font-family: var(--font-display);
@@ -1485,7 +1495,8 @@
     .payout-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .col-stack { min-height: 0; }
     .eq-panel { flex: none; height: 230px; }
-    .pos-panel { flex: none; min-height: 200px; max-height: 420px; }
+    .pos-panel { flex: none; min-height: 160px; max-height: none; }
+    .pos-list { flex: none; overflow-y: visible; }
     .radar-panel { flex: none; }
     .radar-wrap { flex: none; width: 100%; max-width: 360px; aspect-ratio: 1 / 1; height: auto; margin: 0 auto; }
     .meme-panel { flex: none; }
@@ -4042,15 +4053,18 @@
       $("btnKill").classList.toggle("armed", !!st.kill_switch);
     }
 
-    // Active Positions Cards
-    const pos = st.positions || [];
+    // Active Positions Cards (newest first, all non-closed positions rendered without clipping)
+    const pos = Array.isArray(st.positions) ? st.positions : [];
     const closedList = st.recent_closed_trades || [];
-    $("posMeta").textContent = pos.length + " / " + st.open_positions_max + " SLOTS ARMED";
+    const perpCnt = pos.filter(p => String(p.lane || "").toLowerCase() === "perp").length;
+    const memeCnt = pos.length - perpCnt;
+    $("posMeta").textContent = pos.length + " / " + st.open_positions_max + " SLOTS ARMED" + (pos.length ? " (" + perpCnt + "P · " + memeCnt + "M)" : "");
     if ($("btnFlattenAll")) $("btnFlattenAll").disabled = pos.length === 0;
     if ($("btnClosedTrades")) $("btnClosedTrades").textContent = "CLOSED (" + (st.closed_trades_count ?? closedList.length) + ")";
     const posList = $("posList");
+    let nextPosHtml = "";
     if (!pos.length) {
-      posList.innerHTML = `
+      nextPosHtml = `
         <div class="pos-card" style="text-align:center; padding: 26px 12px;">
           <div style="font-family:var(--font-display); font-size:13px; letter-spacing:2px; color:var(--cyan); text-shadow:0 0 10px var(--cyan);">
             NO OPEN POSITIONS // TACTICAL SCANNER ARMED
@@ -4060,24 +4074,34 @@
           </div>
         </div>`;
     } else {
-      posList.innerHTML = pos.map(p => {
-        const isPos = p.unrealized_pnl >= 0;
+      nextPosHtml = pos.map(p => {
+        const unrl = Number(p.unrealized_pnl || 0);
+        const rMult = Number(p.r_multiple || 0);
+        const appLev = Number(p.applied_leverage || 0);
+        const mrgLev = Math.round(Number(p.margin_leverage || 1));
+        const entryPct = Math.max(0, Math.min(100, Number(p.entry_pct ?? 33.3)));
+        const progPct = Math.max(0, Math.min(100, Number(p.progress_pct ?? 50)));
+        const laneLbl = String(p.lane || "").toUpperCase();
+        const posStatus = String(p.status || "OPEN").toUpperCase();
+        const isPos = unrl >= 0;
         const cls = isPos ? "pos" : "neg";
         return `
           <div class="pos-card pos-clickable ${isPos ? "" : "neg-card"}" data-pos-id="${escAttr(p.id)}" title="Tap for full position details">
             <div class="pos-top">
               <div class="pos-id">
-                <span class="pos-side">${p.side}</span>
-                <span class="pos-sym">${p.symbol}</span>
-                ${p.copy_signal_wallets > 0 ? `<span class="copy-badge">[COPY x${p.copy_signal_wallets}]</span>` : ""}
-                <span class="pos-stop-badge">STOP ${p.stop_status}</span>
-                <span style="font-size:9.5px; color:var(--text-muted);">BARS ${p.bars_held}/${p.max_bars}</span>
+                <span class="pos-side">${escAttr(p.side || "LONG")}</span>
+                <span class="pos-sym">${escAttr(p.symbol || "???")}</span>
+                ${laneLbl ? `<span style="font-size:9px; padding:1px 4px; border:1px solid rgba(0,246,255,0.35); color:var(--cyan);">${escAttr(laneLbl)}</span>` : ""}
+                ${posStatus !== "OPEN" ? `<span style="font-size:9px; padding:1px 4px; border:1px solid rgba(255,31,143,0.75); color:#ff6ec7;">${escAttr(posStatus)}</span>` : ""}
+                ${Number(p.copy_signal_wallets || 0) > 0 ? `<span class="copy-badge">[COPY x${Number(p.copy_signal_wallets)}]</span>` : ""}
+                <span class="pos-stop-badge">STOP ${escAttr(p.stop_status || "ARMED")}</span>
+                <span style="font-size:9.5px; color:var(--text-muted);">BARS ${Number(p.bars_held || 0)}/${Number(p.max_bars || 12)}</span>
               </div>
               <div class="pos-pnl-wrap">
                 <span class="pos-pnl ${cls}" style="color:var(--${isPos ? "cyan" : "pink-soft"}); text-shadow:0 0 10px var(--${isPos ? "cyan" : "pink"});">
-                  ${fmtUsd(p.unrealized_pnl, true)}
+                  ${fmtUsd(unrl, true)}
                 </span>
-                <span class="pos-r ${cls}">${p.r_multiple >= 0 ? "+" : ""}${p.r_multiple.toFixed(2)}R</span>
+                <span class="pos-r ${cls}">${rMult >= 0 ? "+" : ""}${rMult.toFixed(2)}R</span>
               </div>
             </div>
             <div class="pos-prices">
@@ -4085,12 +4109,12 @@
               <span>MARK <b>${fmtPx(p.mark_price)}</b> ${p.mark_live ? "<span style='color:var(--cyan)'>●</span>" : ""}</span>
               <span>QTY <b>${fmtQty(p.qty)}</b></span>
               <span>NOTIONAL <b>${fmtUsd(p.notional_usd)}</b></span>
-              <span>LEV <b>${(p.applied_leverage ?? 0).toFixed(2)}x (${Math.round(p.margin_leverage ?? 1)}x)</b></span>
+              <span>LEV <b>${appLev.toFixed(2)}x (${mrgLev}x)</b></span>
               <span>RISK <b>${fmtUsd(p.risk_usd)}</b></span>
             </div>
             <div class="range-track">
-              <div class="range-entry-mark" style="left:${p.entry_pct}%"></div>
-              <div class="range-cursor ${cls}" style="left:${p.progress_pct}%"></div>
+              <div class="range-entry-mark" style="left:${entryPct}%"></div>
+              <div class="range-cursor ${cls}" style="left:${progPct}%"></div>
             </div>
             <div class="range-labels">
               <span class="lbl-stop">STOP ${fmtPx(p.stop_price)} (-1R)</span>
@@ -4100,6 +4124,11 @@
             <div class="pos-actions">${closeBtnHtml(p.id)}</div>
           </div>`;
       }).join("");
+    }
+    if (posList.innerHTML !== nextPosHtml) {
+      const prevScrollTop = posList.scrollTop;
+      posList.innerHTML = nextPosHtml;
+      posList.scrollTop = prevScrollTop;
     }
 
     // Circuit breakers
