@@ -25,6 +25,8 @@ def settings():
         "tight_trail_r": 3.0,
         "tight_trail_distance_r": 0.35,
         "profit_aware_time_exit": False,
+        "use_extended_5m_time_stop": False,
+        "use_fee_covered_breakeven": False,
         "use_midway_risk_reduction": False,
         "perp_stop_slippage_bp": 0.0,
     })

@@ -516,7 +516,15 @@ def build_live_state() -> Dict[str, Any]:
             "progress_pct": round(max(0.0, min(100.0, progress_pct)), 2),
             "entry_pct": round(max(0.0, min(100.0, entry_pct)), 2),
             "bars_held": int(r["bars_held"] or 0),
-            "max_bars": int(r["max_bars"] or 12),
+            "max_bars": (
+                max(int(r["max_bars"] or 12), int((settings.get("perp_exit") or {}).get("extended_5m_time_bars", 48)))
+                if (
+                    r["lane"] == "perp"
+                    and bool((settings.get("perp_exit") or {}).get("use_extended_5m_time_stop", False))
+                    and str((settings.get("scout") or {}).get("perp_timeframe", "5m")).strip().lower() == "5m"
+                )
+                else int(r["max_bars"] or 12)
+            ),
             "status": pos_status,
             "stop_status": stop_status,
             "opened_at": float(r["opened_at"] or 0.0),

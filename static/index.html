@@ -5211,6 +5211,8 @@
 
     const exitTogglesHtml = [
       renderToggle("profit_aware_time_exit", "Profit-Aware Time Stop (24b, <+0.35R)", "Only time-close flat/losing trades (< +0.35R) at 24 bars; let winning runners ride", cfg.profit_aware_time_exit !== false),
+      renderToggle("use_extended_5m_time_stop", "Extended 5m Time Stop (48b / 4h)", "Hold 5m perp setups up to 48 bars (4h) instead of 24 bars (2h) before flat/losing time-close", cfg.use_extended_5m_time_stop !== false),
+      renderToggle("use_fee_covered_breakeven", "Fee-Covered Breakeven (+0.20R / 15bp)", "At +1.25R, lock stop at max(+0.20R, 15bp) so BE exits clear 9bp fees + 4bp stop slippage", cfg.use_fee_covered_breakeven !== false),
       renderToggle("use_midway_risk_reduction", "Midway Risk Reduction (+0.65R → -0.35R)", "Tighten stop to -0.35R at +0.65R (S8 backtest: OFF recommended — BE at +1.25R)", Boolean(cfg.use_midway_risk_reduction)),
       renderToggle("use_failed_breakout_exit", "Failed Breakout Early Cut", "Exit within 2 bars if drawdown hits -0.35R (backtest: OFF recommended)", Boolean(cfg.use_failed_breakout_exit)),
       renderToggle("use_early_stall_exit", "Early Stall Cut", "Exit after 6 bars if unrealized gain < +0.20R (backtest: OFF recommended)", Boolean(cfg.use_early_stall_exit)),
@@ -5226,7 +5228,7 @@
       bodyHtml: `
         <div class="hud-modal-notice">
           <b>${escModal(cfg.name || "G1 Hybrid S8 (15m L:BO / S:Pullback + S8 Exits + 3/6 Cap)")}</b><br/>
-          Mode: <b>${escModal(cfg.mode || (liveState && liveState.mode) || "PAPER")}</b> · Stop: <b>${Number(cfg.atr_stop_mult ?? 1.5).toFixed(1)}x ATR (${Number(cfg.stop_min_pct ?? 1.0).toFixed(1)}%–${Number(cfg.stop_max_pct ?? 3.0).toFixed(1)}%)</b> · Time: <b>${cfg.time_bars ?? 24} bars</b> · Caps: <b>${cfg.max_same_side_perps ?? 3} same-side / ${cfg.max_open_perps ?? 6} max perps</b> · Fee: <b>${Number(cfg.hl_taker_fee_bp ?? 4.5).toFixed(1)} bp</b>
+          Mode: <b>${escModal(cfg.mode || (liveState && liveState.mode) || "PAPER")}</b> · Stop: <b>${Number(cfg.atr_stop_mult ?? 1.5).toFixed(1)}x ATR (${Number(cfg.stop_min_pct ?? 1.0).toFixed(1)}%–${Number(cfg.stop_max_pct ?? 3.0).toFixed(1)}%)</b> · Time: <b>${(curTf === "5m" && cfg.use_extended_5m_time_stop !== false) ? (cfg.extended_5m_time_bars ?? 48) : (cfg.time_bars ?? 24)} bars</b> · Caps: <b>${cfg.max_same_side_perps ?? 3} same-side / ${cfg.max_open_perps ?? 6} max perps</b> · Fee: <b>${Number(cfg.hl_taker_fee_bp ?? 4.5).toFixed(1)} bp</b>
         </div>
 
         <div class="strat-section-hdr">

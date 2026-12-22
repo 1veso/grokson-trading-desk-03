@@ -138,7 +138,7 @@ class MonitorAgent:
                         and cur_r <= pcfg["failed_breakout_min_loss_r"] + 1e-9
                     ):
                         exit_reason, exit_px = "FAILED_BREAKOUT_EXIT", close_px
-                    elif bars_held >= int(pos["max_bars"]) and not (int(pos.get("trailing_active") or 0) == 1 and pcfg["disable_time_exit_when_trailing"]):
+                    elif bars_held >= self._effective_perp_max_bars(pos, pcfg, bar) and not (int(pos.get("trailing_active") or 0) == 1 and pcfg["disable_time_exit_when_trailing"]):
                         if not pcfg["profit_aware_time_exit"]:
                             exit_reason, exit_px = "TIME_12", close_px
                         else:
@@ -246,6 +246,9 @@ class MonitorAgent:
         return {
             "breakeven_r": f("breakeven_r", 1.0),
             "breakeven_offset_r": f("breakeven_offset_r", 0.1),
+            "use_fee_covered_breakeven": b("use_fee_covered_breakeven", False),
+            "fee_covered_breakeven_r": f("fee_covered_breakeven_r", 0.20),
+            "fee_covered_breakeven_min_bp": f("fee_covered_breakeven_min_bp", 15.0),
             "trail_activation_r": f("trail_activation_r", 1.4),
             "early_trail_r": f("early_trail_r", 0.55),
             "partial_r": f("partial_r", 2.0),
@@ -256,6 +259,8 @@ class MonitorAgent:
             "disable_time_exit_when_trailing": b("disable_time_exit_when_trailing", True),
             "profit_aware_time_exit": b("profit_aware_time_exit", False),
             "time_exit_max_r": f("time_exit_max_r", 0.35),
+            "use_extended_5m_time_stop": b("use_extended_5m_time_stop", False),
+            "extended_5m_time_bars": int(c.get("extended_5m_time_bars", 48)),
             "use_midway_risk_reduction": b("use_midway_risk_reduction", False),
             "midway_reduce_r": f("midway_reduce_r", 0.65),
             "midway_stop_r": f("midway_stop_r", -0.35),
@@ -266,6 +271,23 @@ class MonitorAgent:
             "early_stall_bars": int(c.get("early_stall_bars", 6)),
             "early_stall_max_r": f("early_stall_max_r", 0.20),
         }
+
+    def _effective_perp_max_bars(self, pos: Dict[str, Any], pcfg: Dict[str, Any], bar: Optional[Dict[str, Any]] = None) -> int:
+        base_max = int(pos["max_bars"])
+        if not pcfg.get("use_extended_5m_time_stop"):
+            return base_max
+        if bar is not None and "t" in bar and "T" in bar:
+            bar_ms = int(bar["T"]) - int(bar["t"]) + 1
+            if bar_ms >= 600_000:
+                return base_max
+        tf = str(
+            pos.get("timeframe")
+            or (self.settings.get("scout") or {}).get("perp_timeframe")
+            or "5m"
+        ).strip().lower()
+        if tf == "5m":
+            return max(base_max, int(pcfg.get("extended_5m_time_bars", 48)))
+        return base_max
 
     def _init_trail_state(self, conn, pos: Dict[str, Any]) -> None:
         changed = False
@@ -346,12 +368,21 @@ class MonitorAgent:
             if cand_stop != new_stop:
                 new_stop = cand_stop
                 self.db.log_event("monitor", "MIDWAY_STOP_TIGHTENED", f"{pos['symbol']} {'SHORT' if short else 'LONG'} +{cfg['midway_reduce_r']}R -> stop to {cfg['midway_stop_r']}R ({mid_stop:.6g})", symbol=pos["symbol"])
-        be_px = entry + sgn * cfg["breakeven_offset_r"] * R
+        if cfg["use_fee_covered_breakeven"]:
+            be_offset = max(
+                cfg["fee_covered_breakeven_r"] * R,
+                entry * (cfg["fee_covered_breakeven_min_bp"] / 10000.0),
+            )
+            be_label = f"BE+max({cfg['fee_covered_breakeven_r']}R,{cfg['fee_covered_breakeven_min_bp']:g}bp)"
+        else:
+            be_offset = cfg["breakeven_offset_r"] * R
+            be_label = f"BE+{cfg['breakeven_offset_r']}R"
+        be_px = entry + sgn * be_offset
         if cfg["breakeven_r"] > 0 and peak_r >= cfg["breakeven_r"]:
             was_loss_side = (stop > entry) if short else (stop < entry)
             new_stop = better(new_stop, be_px)
             if was_loss_side and new_stop != stop:
-                self.db.log_event("monitor", "BREAKEVEN_RATCHET", f"{pos['symbol']} {'SHORT' if short else 'LONG'} +{cfg['breakeven_r']}R -> stop to BE+{cfg['breakeven_offset_r']}R {be_px:.6g}", symbol=pos["symbol"])
+                self.db.log_event("monitor", "BREAKEVEN_RATCHET", f"{pos['symbol']} {'SHORT' if short else 'LONG'} +{cfg['breakeven_r']}R -> stop to {be_label} {be_px:.6g}", symbol=pos["symbol"])
         if cfg["partial_fraction"] > 0 and peak_r >= cfg["partial_r"] and not int(pos.get("partial_taken") or 0):
             target = entry + sgn * cfg["partial_r"] * R
             partial_evt = self._take_partial(pos, target, cfg["partial_fraction"])

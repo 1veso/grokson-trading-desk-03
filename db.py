@@ -540,6 +540,8 @@ STRATEGY_OVERRIDE_SCHEMA: Dict[str, tuple[str, str]] = {
     "use_perp_anti_wick_filter": ("optional_entry_filters", "bool"),
     "use_perp_tight_slippage": ("optional_entry_filters", "bool"),
     "profit_aware_time_exit": ("perp_exit", "bool"),
+    "use_extended_5m_time_stop": ("perp_exit", "bool"),
+    "use_fee_covered_breakeven": ("perp_exit", "bool"),
     "use_midway_risk_reduction": ("perp_exit", "bool"),
     "use_failed_breakout_exit": ("perp_exit", "bool"),
     "use_early_stall_exit": ("perp_exit", "bool"),

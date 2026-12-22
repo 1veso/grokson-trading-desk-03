@@ -163,6 +163,9 @@ macro_regime:
 perp_exit:
   breakeven_r: 1.25
   breakeven_offset_r: 0.10
+  use_fee_covered_breakeven: true
+  fee_covered_breakeven_r: 0.20
+  fee_covered_breakeven_min_bp: 15.0
   trail_activation_r: 1.5
   early_trail_r: 0.60
   partial_r: 2.0
@@ -173,6 +176,8 @@ perp_exit:
   disable_time_exit_when_trailing: true
   profit_aware_time_exit: true
   time_exit_max_r: 0.35
+  use_extended_5m_time_stop: true
+  extended_5m_time_bars: 48
   perp_stop_slippage_bp: 4.0
   use_midway_risk_reduction: false
   midway_reduce_r: 0.65            # optional: at +0.65R, tighten stop from -1.0R to -0.35R (S8: OFF)

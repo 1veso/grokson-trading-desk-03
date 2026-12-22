@@ -60,6 +60,8 @@ class TestS8PositionManagement(unittest.TestCase):
         self.settings = load_settings(DESK_ROOT / "settings.yaml")
         self.settings["perp_exit"] = dict(self.settings["perp_exit"])
         self.settings["perp_exit"]["perp_stop_slippage_bp"] = 0.0
+        self.settings["perp_exit"]["use_extended_5m_time_stop"] = False
+        self.settings["perp_exit"]["use_fee_covered_breakeven"] = False
         self.gov = RiskGovernor(self.db, self.settings, kill_file=self.kill_file)
         self._jup_patch = mock.patch.object(feeds, "jupiter_sell_price", return_value=None)
         self._jup_patch.start()
