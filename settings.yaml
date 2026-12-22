@@ -7,11 +7,11 @@ hl_address: ""  # set HL_WALLET_ADDRESS in .env
 paper_equity: 10000.0
 
 risk_per_trade:
-  liquid: 0.0150
+  liquid: 0.0300
   meme: 0.0150
 
 size_caps:
-  liquid: 15000
+  liquid: 30000
   meme: 2000
 
 open_positions_max: 14
@@ -19,18 +19,18 @@ open_positions_max_by_lane:
   perp: 6
   meme: 8
 max_same_side_perps: 3
-total_open_risk_cap: 0.2400
+total_open_risk_cap: 0.3000
 open_risk_cap_by_lane:
-  perp: 0.1200
+  perp: 0.1800
   meme: 0.1200
 
 correlated_groups:
-  SOLANA: 0.0450
+  SOLANA: 0.0900
   SOLANA_MEME: 0.1200
-  ETH_CHAIN: 0.0450
-  HYPE: 0.0300
+  ETH_CHAIN: 0.0900
+  HYPE: 0.0600
 
-pause_at_daily_loss: 0.06
+pause_at_daily_loss: 0.10
 perp_leverage: 20
 
 exits:

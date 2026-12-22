@@ -206,20 +206,20 @@ class TestLiveProfile15(unittest.TestCase):
     def test_live_profile(self) -> None:
         s = self.settings
         self.assertEqual(str(s["mode"]).upper(), "PAPER")
-        self.assertAlmostEqual(s["risk_per_trade"]["liquid"], 0.015)
+        self.assertAlmostEqual(s["risk_per_trade"]["liquid"], 0.03)
         self.assertAlmostEqual(s["risk_per_trade"]["meme"], 0.015)
         self.assertEqual(int(s["open_positions_max_by_lane"]["perp"]), 6)
         self.assertEqual(int(s["open_positions_max_by_lane"]["meme"]), 8)
         self.assertEqual(int(s["max_same_side_perps"]), 3)
-        self.assertAlmostEqual(s["open_risk_cap_by_lane"]["perp"], 0.12)
-        self.assertAlmostEqual(s["total_open_risk_cap"], 0.24)
+        self.assertAlmostEqual(s["open_risk_cap_by_lane"]["perp"], 0.18)
+        self.assertAlmostEqual(s["total_open_risk_cap"], 0.30)
         perps = [
             ("BTC-PERP", "LONG"), ("ETH-PERP", "LONG"), ("SOL-PERP", "LONG"),
             ("HYPE-PERP", "SHORT"), ("XRP-PERP", "SHORT"), ("DOGE-PERP", "SHORT"),
         ]
         for i, (sym, sd) in enumerate(perps):
-            _insert_open_position(self.db, f"p{i}", sym, "perp", 0.015, side=sd)
-        self.assertFalse(self.gov.reserve_ticket(_make_ticket("p7", "AAVE-PERP", "perp", 0.015)).approved)
+            _insert_open_position(self.db, f"p{i}", sym, "perp", 0.03, side=sd)
+        self.assertFalse(self.gov.reserve_ticket(_make_ticket("p7", "AAVE-PERP", "perp", 0.03)).approved)
         for i in range(8):
             d = self.gov.reserve_ticket(_make_ticket(f"m{i}", f"MEME{i}", "meme", 0.015))
             self.assertTrue(d.approved, d.reason)
