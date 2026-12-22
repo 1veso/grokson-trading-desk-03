@@ -446,8 +446,14 @@ def build_live_state() -> Dict[str, Any]:
         qty = float(r["qty"])
         r_unit = float(r["r_unit"] or 0.0)
         side = str(r["side"] or "LONG").upper()
-        mark_px = mids.get(clean_sym, mids.get(sym, entry_px))
-        is_live_mark = (clean_sym in mids) or (sym in mids)
+        # Hyperliquid perp mids apply ONLY to perp-lane positions; a Solana meme
+        # sharing a ticker (WIF, PUMP, ...) must never be marked at the perp price.
+        if str(r["lane"] or "").lower() == "perp":
+            mark_px = mids.get(clean_sym, mids.get(sym, entry_px))
+            is_live_mark = (clean_sym in mids) or (sym in mids)
+        else:
+            mark_px = entry_px
+            is_live_mark = False
 
         if side == "SHORT":
             unrl = (entry_px - mark_px) * qty
