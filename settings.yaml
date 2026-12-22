@@ -70,6 +70,8 @@ scout:
   perp_adx_period: 14
   perp_max_breakout_wick_ratio: 0.45
   perp_max_signal_age_s: 180.0     # used by optional_entry_filters.use_perp_fresh_signal_only
+  perp_tight_max_spread_bp: 6.0    # used by optional_entry_filters.use_perp_tight_slippage
+  perp_tight_max_book_loss_bp: 8.0 # max L2 round-trip book loss (spread+impact) when use_perp_tight_slippage is true
 cost_gate:
   max_quote_age_s: 10
   liquid_full_cycle_bp: 25
@@ -92,6 +94,7 @@ optional_entry_filters:
   use_short_pullback_ema: true         # true: G1 hybrid — enter perp SHORTs on 15m bounce-to-EMA20 bearish rejection instead of chasing breakdown lows
   use_perp_adx_chop_filter: true       # true: block perp breakouts in choppy/ranging markets when ADX(14) < scout.perp_min_adx (18.0)
   use_perp_anti_wick_filter: true      # true: block perp breakouts with rejection wick > scout.perp_max_breakout_wick_ratio (0.45)
+  use_perp_tight_slippage: true        # true: stricter perp spread (<=6bp) & L2 round-trip book loss (<=8bp) cap on top of Cost Gate
   reject_late_breakouts: false          # true: block breakouts scanned >60s after bar close or whose prior bar already broke
   use_perp_min_breakout_bp: false       # true: require close beyond channel by scout.perp_min_breakout_bp (10.0 bp)
   use_perp_min_body_ratio: false        # true: require candle body/range >= scout.perp_min_body_ratio (0.45)

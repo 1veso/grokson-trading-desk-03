@@ -5177,6 +5177,7 @@
       renderToggle("use_btc_htf_trend_gate", "Closed 1h BTC Trend Gate", "Require BTC closed 1h EMA20 + 3h slope to agree with trade side", cfg.use_btc_htf_trend_gate !== false),
       renderToggle("use_perp_adx_chop_filter", "ADX(14) Chop Filter", "Skip ranging/choppy perp breakouts when ADX(14) < 18", cfg.use_perp_adx_chop_filter !== false),
       renderToggle("use_perp_anti_wick_filter", "Anti-Wick Filter", "Skip breakouts with rejection wick > 45% of candle range", cfg.use_perp_anti_wick_filter !== false),
+      renderToggle("use_perp_tight_slippage", "Tight Perp Spread & Slippage Cap", `Block thin alts with spread > ${Number(cfg.perp_tight_max_spread_bp ?? 6.0).toFixed(0)}bp or L2 book loss > ${Number(cfg.perp_tight_max_book_loss_bp ?? 8.0).toFixed(0)}bp (on top of Cost Gate)`, cfg.use_perp_tight_slippage !== false),
     ].join("");
 
     const exitTogglesHtml = [

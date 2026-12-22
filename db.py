@@ -498,6 +498,7 @@ OPTIONAL_ENTRY_FILTERS = (
     "use_meme_max_top1_filter", "use_meme_buy_ratio_filter", "use_meme_pool_age_filter", "use_meme_vol_1h_filter",
     "use_meme_max_chase_filter", "use_meme_confluence_filter", "use_meme_rebuy_cooldown",
     "use_perp_fresh_signal_only",
+    "use_perp_tight_slippage",
 )
 # Core safety toggles default ON when omitted.
 CORE_DEFAULT_ON = ("use_rugcheck_no_danger", "use_token2022_extension_filter")
@@ -537,6 +538,7 @@ STRATEGY_OVERRIDE_SCHEMA: Dict[str, tuple[str, str]] = {
     "use_short_pullback_ema": ("optional_entry_filters", "bool"),
     "use_perp_adx_chop_filter": ("optional_entry_filters", "bool"),
     "use_perp_anti_wick_filter": ("optional_entry_filters", "bool"),
+    "use_perp_tight_slippage": ("optional_entry_filters", "bool"),
     "profit_aware_time_exit": ("perp_exit", "bool"),
     "use_midway_risk_reduction": ("perp_exit", "bool"),
     "use_failed_breakout_exit": ("perp_exit", "bool"),

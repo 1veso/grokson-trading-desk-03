@@ -228,6 +228,8 @@ class ScoutAgent:
             first_fail = f"low_24h_vol:{vol_24h_usd:.0f}<{self.cfg['spot_perp_vol_24h_min']}"
         elif lane in ("perp", "spot") and spread_bp > float(self.cfg["max_spread_bp"]):
             first_fail = f"wide_spread:{spread_bp:.2f}bp>{self.cfg['max_spread_bp']}bp"
+        elif lane == "perp" and opt_filter(self.settings, "use_perp_tight_slippage") and spread_bp > float(self.cfg.get("perp_tight_max_spread_bp", 6.0)):
+            first_fail = f"tight_spread:{spread_bp:.2f}bp>{float(self.cfg.get('perp_tight_max_spread_bp', 6.0)):.1f}bp"
         elif lane == "meme" and meme_liq_usd < float(self.cfg["meme_liq_min"]):
             first_fail = f"low_meme_liq:{meme_liq_usd:.0f}<{self.cfg['meme_liq_min']}"
         elif lane == "meme" and opt_filter(self.settings, "use_meme_pool_age_filter") and meme_pool_age_min < float(self.cfg["meme_pool_age_min"]):

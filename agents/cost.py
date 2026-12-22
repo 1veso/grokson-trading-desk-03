@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from db import DeskDB, load_settings
+from db import DeskDB, load_settings, opt_filter
 from feeds import jupiter_implied_buy_price, jupiter_round_trip
 
 
@@ -79,6 +79,14 @@ class CostGateAgent:
             passed, reason = False, f"cycle_cost:{total_cycle_bp:.2f}bp>{cap_bp:.1f}bp"
         elif cost_share > max_share:
             passed, reason = False, f"cost_share:{cost_share*100:.1f}%>{max_share*100:.0f}%_of_reward"
+        elif opt_filter(self.settings, "use_perp_tight_slippage"):
+            scout_cfg = self.settings.get("scout") or {}
+            tight_spread_bp = float(scout_cfg.get("perp_tight_max_spread_bp", 6.0))
+            tight_book_loss_bp = float(scout_cfg.get("perp_tight_max_book_loss_bp", 8.0))
+            if spread_bp > tight_spread_bp:
+                passed, reason = False, f"tight_spread:{spread_bp:.2f}bp>{tight_spread_bp:.1f}bp"
+            elif round_trip_book_loss_bp > tight_book_loss_bp:
+                passed, reason = False, f"tight_book_loss:{round_trip_book_loss_bp:.2f}bp>{tight_book_loss_bp:.1f}bp"
 
         res = self._record("perp", symbol, size_usd, ask_vwap, bid_vwap, spread_bp, book_impact_bp, fees_bp, funding_bp, total_cycle_bp, passed, reason)
         res["round_trip_book_loss_bp"] = round(round_trip_book_loss_bp, 4)
