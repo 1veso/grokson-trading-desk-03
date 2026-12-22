@@ -29,6 +29,9 @@ SNAPSHOT_FILE = DATA_DIR / "live_snapshot.json"
 HOST = os.getenv("DESK_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DESK_PORT", "8788"))
 HL_INFO_URL = "https://api.hyperliquid.xyz/info"
+HL_MIDS_TTL_S = 1.5
+HL_MIDS_STALE_MS = 10000
+PERP_TAPE_MAJORS = ("BTC", "ETH", "SOL", "HYPE")
 
 AGENT_ORDER = ["scout", "verifier", "lab", "cost", "planner", "executor", "monitor", "reporter"]
 
@@ -61,7 +64,7 @@ def _refresh_hl_mids_once() -> None:
 def _mids_poller_loop() -> None:
     while True:
         _refresh_hl_mids_once()
-        time.sleep(5.0)
+        time.sleep(HL_MIDS_TTL_S)
 
 
 def get_cached_mids() -> Dict[str, Any]:
@@ -515,6 +518,11 @@ def build_live_state() -> Dict[str, Any]:
             "r_multiple": round(r_mult, 3),
             "progress_pct": round(max(0.0, min(100.0, progress_pct)), 2),
             "entry_pct": round(max(0.0, min(100.0, entry_pct)), 2),
+            "pct_to_stop": round(
+                (((stop_px - mark_px) / mark_px * 100.0) if side == "SHORT" else ((mark_px - stop_px) / mark_px * 100.0))
+                if (mark_px > 0 and stop_px > 0) else 0.0,
+                2,
+            ),
             "bars_held": int(r["bars_held"] or 0),
             "max_bars": (
                 max(int(r["max_bars"] or 12), int((settings.get("perp_exit") or {}).get("extended_5m_time_bars", 48)))
@@ -539,7 +547,37 @@ def build_live_state() -> Dict[str, Any]:
         p["applied_leverage"] = lev_info["applied_leverage"]
         p["margin_leverage"] = lev_info["margin_leverage"]
         p["margin_usd"] = lev_info["margin_usd"]
-    total_applied_leverage = round(sum(float(p["notional_usd"]) for p in positions) / equity, 2) if equity > 0 else 0.0
+    open_notional_usd = round(sum(float(p["notional_usd"]) for p in positions), 2)
+    open_risk_usd = round(sum(float(p["risk_usd"]) for p in positions), 2)
+    total_applied_leverage = round(open_notional_usd / equity, 2) if equity > 0 else 0.0
+    mids_updated_at = float(mids_info.get("updated_at") or 0.0)
+    mids_age_ms = int(round(max(0.0, (now - mids_updated_at) * 1000.0))) if mids_updated_at > 0 else None
+    mids_fresh_ok = bool(mids_info.get("ok")) and (mids_age_ms is not None and mids_age_ms <= HL_MIDS_STALE_MS)
+    open_perp_syms: List[str] = []
+    for p in positions:
+        if str(p.get("lane") or "").lower() == "perp":
+            cs = str(p.get("symbol") or "").upper().replace("-PERP", "").replace("-USD", "")
+            if cs and cs not in open_perp_syms:
+                open_perp_syms.append(cs)
+    tape_syms: List[str] = []
+    for s in list(PERP_TAPE_MAJORS) + open_perp_syms:
+        if s not in tape_syms:
+            tape_syms.append(s)
+    perp_tape = [
+        {"symbol": s, "price": round(float(mids[s]), 6), "is_open": s in open_perp_syms}
+        for s in tape_syms
+        if s in mids
+    ]
+    telemetry = {
+        "server_ts": int(now * 1000),
+        "mids_age_ms": mids_age_ms,
+        "mids_ok": mids_fresh_ok,
+        "open_notional_usd": open_notional_usd,
+        "effective_leverage": total_applied_leverage,
+        "open_risk_usd": open_risk_usd,
+        "open_risk_pct": round(total_open_risk_pct * 100.0, 2),
+        "perp_tape": perp_tape,
+    }
     promotion_check = compute_promotion_check(closed_rows)
     try:
         monitor_telemetry = json.loads(meta.get("monitor_telemetry_json") or "{}") if meta.get("monitor_telemetry_json") else {}
@@ -774,6 +812,7 @@ def build_live_state() -> Dict[str, Any]:
         "lanes_paused": lanes_paused,
         "hl_feed_ok": mids_info["ok"],
         "hl_feed_age_s": round(max(0.0, now - mids_info["updated_at"]), 1) if mids_info["updated_at"] else -1.0,
+        "telemetry": telemetry,
         "positions": positions,
         "open_positions": positions,
         "total_applied_leverage": total_applied_leverage,
