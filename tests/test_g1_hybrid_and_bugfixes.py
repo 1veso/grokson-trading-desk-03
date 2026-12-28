@@ -279,6 +279,7 @@ class TestBugfixes123(unittest.TestCase):
         self.assertAlmostEqual(row["fees_usd"], round(0.45 + 97.9608 * 10.0 * 0.00045, 4), places=4)
 
     def test_bugfix2_planner_honors_cost_gate_resized_notional(self):
+        self.s["risk_per_trade"]["liquid"] = 0.03
         pl = PlannerAgent(self.db, self.gov, self.s)
         # Full size for 1% stop on $10k equity (3.0% risk = $300) is $30,000 notional (capped)
         full_tkt = pl.build_ticket("SOL", "perp", 100.0, 100.0, 99.0, int(time.time() * 1000), 12.0, side="LONG")

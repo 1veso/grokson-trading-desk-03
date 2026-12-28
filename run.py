@@ -8,6 +8,7 @@ import json
 import logging
 import signal
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +25,7 @@ from feeds import (
     dexscreener_tokens_batch,
     get_rpc_health,
     hl_candles,
+    hl_all_mids,
     hl_l2_book,
     hl_meta_and_ctxs,
     hl_perp_universe,
@@ -155,6 +157,7 @@ class TradingDeskDaemon:
         self._fast_eval_cooldown: Dict[str, float] = {}
         self._fast_eval_cooldown_s: float = 90.0
         self._last_copy_poll_ts: float = 0.0
+        self._meme_marks: Dict[str, Dict[str, float]] = {}
         self._last_kolscan_check_ts: float = 0.0
 
     def startup_rebuild(self) -> None:
@@ -227,7 +230,9 @@ class TradingDeskDaemon:
         """Reload live HUD strategy overrides from desk.db in-place before each cycle."""
         try:
             base = load_settings()
-            apply_strategy_overrides(self.settings, self.db, base_settings=base)
+            with self.monitor._lock:  # overrides reset to YAML for a moment; the exit thread must not see that
+                apply_strategy_overrides(self.settings, self.db, base_settings=base)
+            self.rule_hash = self.lab.rule_hash()
         except Exception as exc:
             log.warning("Strategy override refresh skipped: %s", exc)
 
@@ -256,7 +261,7 @@ class TradingDeskDaemon:
                 universe.append(p["symbol"])
         self._perp_universe = list(universe)
         perp_tf = str(scfg.get("perp_timeframe", "15m"))
-        perp_lookback_h = 16 if perp_tf == "15m" else (8 if perp_tf == "5m" else 24)  # 5m: 96 bars (ADX/EMA warm-up)
+        perp_lookback_h = {"15m": 16, "5m": 8}.get(perp_tf, 24)  # 5m: 96 bars (ADX/EMA warm-up)
         btc_htf = hl_htf_trend("BTC") if opt_filter(self.settings, "use_btc_htf_trend_gate") else None
         perp_fail_counts: Dict[str, int] = {}
         for coin in universe:
@@ -292,21 +297,7 @@ class TradingDeskDaemon:
                             accrue_funding=False,
                         ) or []
                 for ce in closed_evts:
-                    eq_now = self.gov.get_equity()
-                    mode_lbl = self.settings.get("mode", "PAPER")
-                    if ce.get("partial"):
-                        _pe = self.settings.get("perp_exit") or {}
-                        _pf = float(_pe.get("partial_fraction", 0.30)); _pr = float(_pe.get("partial_r", 2.0))
-                        _tr = f"{float(_pe.get('early_trail_r', 0.55)):g}R->{float(_pe.get('runner_trail_r', 0.45)):g}R->{float(_pe.get('tight_trail_distance_r', 0.35)):g}R"
-                        self.tg.send_message(
-                            f"[{mode_lbl}] PARTIAL {_pf*100:.0f}% @ {_pr:g}R {ce.get('side', 'LONG')} {ce['symbol']} | Exit ${ce['exit_price']:.6g} | "
-                            f"Realized ${ce['net_pnl_usd']:+.2f} | Remaining {(1-_pf)*100:.0f}% runner trailing {_tr}, stop ${ce['new_stop']:.6g} | Equity ${eq_now:,.2f}"
-                        )
-                        continue
-                    self.tg.send_message(
-                        f"[{mode_lbl}] CLOSE {ce.get('side', 'LONG')} {ce['symbol']} ({ce['exit_reason']}) | "
-                        f"Exit ${ce['exit_price']:.6g} | Net ${ce['net_pnl_usd']:+.2f} | Equity ${eq_now:,.2f}"
-                    )
+                    self._notify_perp_evt(ce)
 
                 top5 = min(sum(px * sz for px, sz in book["asks"][:5]), sum(px * sz for px, sz in book["bids"][:5]))
                 depth_ratio = round(min(10.0, top5 / 1000.0), 3)
@@ -325,6 +316,9 @@ class TradingDeskDaemon:
             except Exception as exc:
                 log.warning("Perp scan error (%s): %s", coin, exc)
         log.info("Perp lane: scanned %d/%d liquid perps in %.1fs | gates=%s", sum(perp_fail_counts.values()), len(universe), time.time() - t0, perp_fail_counts)
+
+        # Fill perps now. Waiting for the meme scan only made the entry price older.
+        executed = self._execute_candidates([c for c in candidates if c["lane"] == "perp"], by_coin, books, macro_info)
 
         # 2. Scan Solana Meme Lane (Dynamic DexScreener Discovery + Core Anchors)
         # Live 5m mark for open Solana meme positions (stop/target/time exits)
@@ -412,7 +406,66 @@ class TradingDeskDaemon:
             self.db.set_meta("rpc_reset_requested", "0")
         self.gov.set_rpc_breaker(get_rpc_health()["high_error_rate"])
 
-        top3 = self.scout.select_top_candidates(candidates, top_k=3)
+        # Memes use their own top 3, so neither lane can push the other out.
+        executed += self._execute_candidates([c for c in candidates if c["lane"] == "meme"], by_coin, books, macro_info)
+
+        # Midnight UTC reconcile & paper nights increment
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if today != self._last_reconcile_day:
+            self.monitor.midnight_reconcile()
+            nights = int(self.db.get_meta("paper_nights_completed", "0") or 0) + 1
+            self.db.set_meta("paper_nights_completed", str(nights))
+            self._last_reconcile_day = today
+
+        elapsed = round(time.time() - t0, 2)
+        self.db.set_meta("last_scan_ts", str(int(time.time())))
+        self.db.set_meta("scan_cycles_completed", str(self._cycle_count))
+        self.db.heartbeat("scout", "OK", f"Cycle #{self._cycle_count}: {len(candidates)} pass, {executed} filled ({elapsed}s)")
+        self.db.heartbeat("monitor", "OK", f"Open positions: {len(self.monitor.active_positions)}")
+        self.db.heartbeat("reporter", "OK", f"Equity=${self.gov.get_equity():.2f}")
+        top_fails = ", ".join(f"{k}={v}" for k, v in sorted(meme_fail_counts.items(), key=lambda kv: -kv[1])[:4]) or "none"
+        log.info("Cycle #%d done in %.2fs | perp=%d meme_discovered=%d(scanned=%d,pass=%d,fails:[%s]) | candidates=%d | executed=%d | open=%d",
+                 self._cycle_count, elapsed, len(books), len(discovered), meme_scanned, meme_passed, top_fails, len(candidates), executed, len(self.monitor.active_positions))
+        return {"cycle": self._cycle_count, "candidates": len(candidates), "executed": executed, "elapsed_s": elapsed}
+
+    def _notify_perp_evt(self, ce: Dict[str, Any]) -> None:
+        eq_now = self.gov.get_equity()
+        mode_lbl = self.settings.get("mode", "PAPER")
+        if ce.get("partial"):
+            self.tg.send_message(
+                f"[{mode_lbl}] PARTIAL {float(ce.get('fraction') or 0)*100:.0f}% {ce.get('side', 'LONG')} {ce['symbol']} | Exit ${ce['exit_price']:.6g} | "
+                f"Realized ${ce['net_pnl_usd']:+.2f} | Stop ${ce['new_stop']:.6g} | Equity ${eq_now:,.2f}"
+            )
+            return
+        self.tg.send_message(
+            f"[{mode_lbl}] CLOSE {ce.get('side', 'LONG')} {ce['symbol']} ({ce['exit_reason']}) | "
+            f"Exit ${ce['exit_price']:.6g} | Net ${ce['net_pnl_usd']:+.2f} | Equity ${eq_now:,.2f}"
+        )
+
+    def poll_perp_exits(self) -> int:
+        """One live check of every open perp stop and take profit."""
+        if not any(p.get("lane") == "perp" for p in list(self.monitor.active_positions.values())):
+            self.monitor.mark_live_coverage()
+            return 0
+        mids = hl_all_mids(timeout=3.0)
+        evts = self.monitor.check_perp_live(mids, book_fn=lambda c: hl_l2_book(c, timeout=3.0))
+        for ce in evts:
+            log.info("LIVE PERP EXIT: %s", ce)
+            self._notify_perp_evt(ce)
+        return len(evts)
+
+    def _perp_exit_loop(self) -> None:
+        """Own thread, so a slow scan or meme check can never delay a stop."""
+        while _RUNNING:
+            try:
+                self.poll_perp_exits()
+            except Exception as exc:
+                log.warning("Live perp exit check failed, retrying: %s", exc)
+            time.sleep(max(1.0, float((self.settings.get("perp_exit") or {}).get("live_poll_s", 2.0))))
+
+    def _execute_candidates(self, cands: List[Dict[str, Any]], by_coin: Dict[str, Any], books: Dict[str, Any], macro_info: Dict[str, Any]) -> int:
+        """Run the best 3 candidates of one lane through the gates. Returns the number of positions opened."""
+        top3 = self.scout.select_top_candidates(cands, top_k=3)
         executed = 0
         for cand in top3:
             sym = cand["symbol"]
@@ -466,36 +519,21 @@ class TradingDeskDaemon:
                         self.monitor.rebuild_state()
                         tkt = _Obj({**tkt, **(self.monitor.active_positions.get(res.get("position_id")) or {})})
                         mode_lbl = self.settings.get("mode", "PAPER")
+                        _pe = self.settings.get("perp_exit") or {}
                         from server import compute_position_leverage
                         _lev = compute_position_leverage("perp", float(tkt.notional_usd), self.gov.get_equity(), float(self.settings.get("perp_leverage", 20)))
                         self.tg.send_message(
                             f"[{mode_lbl}] OPEN {side} {sym} (perp) @ ${tkt.entry_price:.6g} | "
-                            f"Stop ${tkt.stop_price:.6g} ({stop_dist*100:.2f}% ATR) | BE+0.1R @ +1R | 2R ${tkt.target_price:.6g} ({float((self.settings.get('perp_exit') or {}).get('partial_fraction', 0.30))*100:.0f}% partial, {(1-float((self.settings.get('perp_exit') or {}).get('partial_fraction', 0.30)))*100:.0f}% runner trails 0.55R->0.45R->0.35R) | "
+                            f"Stop ${tkt.stop_price:.6g} (-{float(_pe.get('stop_loss_r', 1.0)):g}R) | "
+                            + (f"Take profit ${tkt.target_price:.6g} (+{float(_pe['take_profit_r']):g}R) | " if float(_pe.get("take_profit_r", 0.0)) > 0
+                               else f"Trail from +{float(_pe.get('trail_activation_r', 1.5)):g}R, no fixed target | ") +
                             f"Notional ${tkt.notional_usd:,.2f} | Risk ${tkt.risk_usd:.2f} | "
                             f"Lev: {_lev['applied_leverage']:.2f}x acct ({int(_lev['margin_leverage'])}x margin, ${_lev['margin_usd']:,.0f} used)"
                         )
             elif lane == "meme":
                 if self._execute_meme_candidate(cand):
                     executed += 1
-
-        # Midnight UTC reconcile & paper nights increment
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        if today != self._last_reconcile_day:
-            self.monitor.midnight_reconcile()
-            nights = int(self.db.get_meta("paper_nights_completed", "0") or 0) + 1
-            self.db.set_meta("paper_nights_completed", str(nights))
-            self._last_reconcile_day = today
-
-        elapsed = round(time.time() - t0, 2)
-        self.db.set_meta("last_scan_ts", str(int(time.time())))
-        self.db.set_meta("scan_cycles_completed", str(self._cycle_count))
-        self.db.heartbeat("scout", "OK", f"Cycle #{self._cycle_count}: {len(candidates)} pass, {executed} filled ({elapsed}s)")
-        self.db.heartbeat("monitor", "OK", f"Open positions: {len(self.monitor.active_positions)}")
-        self.db.heartbeat("reporter", "OK", f"Equity=${self.gov.get_equity():.2f}")
-        top_fails = ", ".join(f"{k}={v}" for k, v in sorted(meme_fail_counts.items(), key=lambda kv: -kv[1])[:4]) or "none"
-        log.info("Cycle #%d done in %.2fs | perp=%d meme_discovered=%d(scanned=%d,pass=%d,fails:[%s]) | candidates=%d | executed=%d | open=%d",
-                 self._cycle_count, elapsed, len(books), len(discovered), meme_scanned, meme_passed, top_fails, len(candidates), executed, len(self.monitor.active_positions))
-        return {"cycle": self._cycle_count, "candidates": len(candidates), "executed": executed, "elapsed_s": elapsed}
+        return executed
 
     def _persist_velocity_meta(self) -> None:
         st = self.velocity.status()
@@ -595,8 +633,10 @@ class TradingDeskDaemon:
             return False
         snap["entry_dex_price"] = close_px
         snap["entry_jup_price"] = float(jup_buy_px)
+        # Paper-fill at the executable Jupiter price when it is worse than the DexScreener mark; size risk on it too.
+        entry_fill_px = max(close_px, float(jup_buy_px))
         tkt = self.planner.build_ticket(
-            sym, "meme", cand["close_price"], cand["close_price"] * 1.003, cand["signal_low"],
+            sym, "meme", cand["close_price"], max(cand["close_price"] * 1.003, entry_fill_px), cand["signal_low"],
             cand["bar_ts"], cg["total_cycle_bp"], self.rule_hash, breakout_level=cand["breakout_high"]
         )
         tkt["mint"] = mint
@@ -625,7 +665,7 @@ class TradingDeskDaemon:
         if not dec.approved:
             self._record_copy_outcome(cand, "BLOCKED", f"governor:{getattr(dec, 'reason', 'rejected')}")
             return False
-        res = self.executor.execute_ticket(tkt, fill_price_override=cand["close_price"])
+        res = self.executor.execute_ticket(tkt, fill_price_override=entry_fill_px)
         if res.get("status") == "OPENED":
             self._record_copy_outcome(cand, "EXECUTED", f"opened:{res.get('position_id')}")
             self.monitor.rebuild_state()
@@ -757,6 +797,8 @@ class TradingDeskDaemon:
                 dev_bal = solana_wallet_balance(snap["creator"], mint) if snap.get("creator") else None
                 h0 = snap.get("holders0") or {}
                 h_now = solana_multi_balances(list(h0.keys())) if h0 else None
+                if px > 0:
+                    self._meme_marks[p["id"]] = {"px": px, "ts": time.time()}
                 evt = self.monitor.check_meme_tripwires(p["id"], px, liq, dev_bal, h_now)
                 if evt:
                     log.warning("MEME TRIPWIRE FIRED: %s", evt)
@@ -768,6 +810,8 @@ class TradingDeskDaemon:
                         self._notify_meme_evt(evt)
             except Exception as exc:
                 log.warning("Meme tripwire poll skipped for %s: %s", p["symbol"], exc)
+        self._meme_marks = {k: v for k, v in self._meme_marks.items() if k in self.monitor.active_positions}
+        self.db.set_meta("meme_marks_json", json.dumps(self._meme_marks))
         self.poll_ab_orphans(bar=False)
 
     def _notify_meme_evt(self, evt: Dict[str, Any]) -> None:
@@ -816,6 +860,7 @@ class TradingDeskDaemon:
 
     def run_forever(self) -> None:
         self.startup_rebuild()
+        threading.Thread(target=self._perp_exit_loop, name="perp-exits", daemon=True).start()
         # Run first scan immediately so live telemetry populates right away
         try:
             self.run_5m_cycle()

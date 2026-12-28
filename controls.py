@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import os
 import re
 import time
@@ -250,30 +251,27 @@ def _manual_monitor(db, gov, settings):
 
 
 def fetch_manual_exit_price(pos):
-    """Live exit price: HL best bid (LONG) / best ask (SHORT) for perps, DexScreener for memes; falls back to entry."""
-    short = str(pos.get("side") or "LONG").upper() == "SHORT"
-    fallback = float(pos.get("entry_price") or 0.0)
-    try:
-        if pos.get("lane") == "meme":
-            from agents.monitor import MonitorAgent
-            from feeds import dexscreener_token
-            mint = MonitorAgent._mint_of(pos) or pos.get("symbol")
-            pairs = dexscreener_token(str(mint), timeout=4.0).get("pairs") or []
-            px = float((pairs[0] or {}).get("priceUsd") or 0.0) if pairs else 0.0
-            if px > 0:
-                return px, "dexscreener"
-        else:
-            from feeds import hl_l2_book
-            book = hl_l2_book(str(pos["symbol"]))
-            px = float((book.get("best_ask") if short else book.get("best_bid")) or 0.0)
-            if px > 0:
-                return px, "hl_l2_book"
-            mid = float(book.get("mid") or 0.0)
-            if mid > 0:
-                return mid, "hl_mid"
-    except Exception:
-        pass
-    return fallback, "entry_fallback"
+    """Live exit price for the full size: HL order book (perps) or DexScreener (memes, re-quoted on Jupiter at close).
+    Returns (0.0, "no_live_price") when no source answers. Never falls back to the entry price."""
+    for _ in range(2):
+        try:
+            if pos.get("lane") == "meme":
+                from agents.monitor import MonitorAgent
+                from feeds import dexscreener_token
+                mint = MonitorAgent._mint_of(pos) or pos.get("symbol")
+                pairs = dexscreener_token(str(mint), timeout=3.0).get("pairs") or []
+                px = float((pairs[0] or {}).get("priceUsd") or 0.0) if pairs else 0.0
+                if px > 0:
+                    return px, "dexscreener"
+            else:
+                from agents.monitor import MonitorAgent
+                from feeds import hl_l2_book
+                px = MonitorAgent._exit_vwap(pos, lambda c: hl_l2_book(c, timeout=3.0))
+                if px:
+                    return px, "hl_l2_book"
+        except Exception:
+            pass
+    return 0.0, "no_live_price"
 
 
 def _live_venue_close(db, gov, settings, pos, px):
@@ -350,7 +348,7 @@ def manual_close_position(db, settings, position_id, exit_price_override=None,
     if mode == "LIVE":
         px = (live_close_fn or (lambda p, x: _live_venue_close(db, gov, settings, p, x)))(pos, px)
     mon = _manual_monitor(db, gov, settings)
-    evt = mon._close_position(pos, float(px), "MANUAL_CLOSE", int(pos.get("bars_held") or 0))
+    evt = mon._close_position(pos, float(px), "MANUAL_CLOSE", int(pos.get("bars_held") or 0), px_is_fill=True)
     if evt.get("already_closed"):
         raise ManualCloseError(409, "position_already_closed")
     equity = round(gov.get_equity(), 2)
@@ -358,7 +356,10 @@ def manual_close_position(db, settings, position_id, exit_price_override=None,
     msg = "[%s] MANUAL CLOSE %s %s (%s) @ %.6g net=%+.2f USD | equity %.2f USD" % (
         mode, side, pos["symbol"], pos["lane"], float(evt["exit_price"]), float(evt["net_pnl_usd"]), equity)
     try:
-        (notify_fn or (lambda t: _send_telegram_best_effort(db, t)))(msg)
+        if notify_fn:
+            notify_fn(msg)
+        else:  # do not make the HUD wait for Telegram
+            threading.Thread(target=_send_telegram_best_effort, args=(db, msg), daemon=True).start()
     except Exception:
         pass
     return {"ok": True, "position_id": pos["id"], "symbol": pos["symbol"], "lane": pos["lane"], "side": side,
@@ -410,8 +411,8 @@ STRATEGY_PRESETS: Dict[str, Dict[str, Any]] = {
     "g1_hybrid": {
         "id": "g1_hybrid",
         "name": "G1 Hybrid S8",
-        "badge": "RECOMMENDED",
-        "stats": "+64.99R · PF 1.32 · Calmar 3.23 (3/6 cap)",
+        "badge": "UNTESTED ON 5M",
+        "stats": "No valid 5m score (old number was from 15m)",
         "summary": "5m LONG 20-bar breakouts + 5m SHORT EMA20 pullbacks · Closed 1h Coin & BTC gate · S8 exits (0% partial, BE +1.25R/+0.10R, 1.5R trail, 24b profit-aware time stop) · 3 same-side / 6 max perps",
         "settings": {
             "perp_timeframe": "5m",
@@ -419,6 +420,14 @@ STRATEGY_PRESETS: Dict[str, Dict[str, Any]] = {
             "time_bars": 24,
             "perp_stop_min_pct": 0.010,
             "perp_stop_max_pct": 0.030,
+            "perp_atr_stop_mult": 1.5,
+            "breakeven_r": 1.25,
+            "trail_activation_r": 1.5,
+            "early_trail_r": 0.60,
+            "runner_trail_r": 0.50,
+            "tight_trail_distance_r": 0.35,
+            "stop_loss_r": 1.0,
+            "take_profit_r": 0.0,
             "perp_allow_shorts": True,
             "perp_htf_trend_filter": True,
             "use_btc_htf_trend_gate": True,
@@ -437,8 +446,8 @@ STRATEGY_PRESETS: Dict[str, Dict[str, Any]] = {
     "g1_long_only": {
         "id": "g1_long_only",
         "name": "G1 Long-Only S8",
-        "badge": "CLEANEST EDGE",
-        "stats": "+41.49R · PF 1.53 · Calmar 4.92 · 0 Halt Days",
+        "badge": "FAILED TEST",
+        "stats": "Test 2020 to May 2025 on 5m: -0.15R/trade · PF 0.74",
         "summary": "5m LONG 20-bar breakouts only (perp SHORTs OFF) · Closed 1h Coin & BTC gate · S8 exits (0% partial, BE +1.25R/+0.10R, 1.5R trail, 24b profit-aware time stop) · 3 same-side / 6 max perps",
         "settings": {
             "perp_timeframe": "5m",
@@ -446,6 +455,14 @@ STRATEGY_PRESETS: Dict[str, Dict[str, Any]] = {
             "time_bars": 24,
             "perp_stop_min_pct": 0.010,
             "perp_stop_max_pct": 0.030,
+            "perp_atr_stop_mult": 1.5,
+            "breakeven_r": 1.25,
+            "trail_activation_r": 1.5,
+            "early_trail_r": 0.60,
+            "runner_trail_r": 0.50,
+            "tight_trail_distance_r": 0.35,
+            "stop_loss_r": 1.0,
+            "take_profit_r": 0.0,
             "perp_allow_shorts": False,
             "perp_htf_trend_filter": True,
             "use_btc_htf_trend_gate": True,
@@ -473,6 +490,14 @@ STRATEGY_PRESETS: Dict[str, Dict[str, Any]] = {
             "time_bars": 24,
             "perp_stop_min_pct": 0.010,
             "perp_stop_max_pct": 0.030,
+            "perp_atr_stop_mult": 1.5,
+            "breakeven_r": 1.25,
+            "trail_activation_r": 1.5,
+            "early_trail_r": 0.60,
+            "runner_trail_r": 0.50,
+            "tight_trail_distance_r": 0.35,
+            "stop_loss_r": 1.0,
+            "take_profit_r": 0.0,
             "perp_allow_shorts": True,
             "perp_htf_trend_filter": False,
             "use_btc_htf_trend_gate": False,
@@ -504,6 +529,14 @@ def _extract_effective_strategy_values(settings: Dict[str, Any]) -> Dict[str, An
         "time_bars": int(exits_cfg.get("time_bars", 24)),
         "perp_stop_min_pct": round(float(scout_cfg.get("perp_stop_min_pct", 0.010)), 6),
         "perp_stop_max_pct": round(float(scout_cfg.get("perp_stop_max_pct", 0.030)), 6),
+        "perp_atr_stop_mult": float(scout_cfg.get("perp_atr_stop_mult", 1.5)),
+        "stop_loss_r": float(pexit_cfg.get("stop_loss_r", 1.0)),
+        "take_profit_r": float(pexit_cfg.get("take_profit_r", 0.0)),
+        "breakeven_r": float(pexit_cfg.get("breakeven_r", 1.25)),
+        "trail_activation_r": float(pexit_cfg.get("trail_activation_r", 1.5)),
+        "early_trail_r": float(pexit_cfg.get("early_trail_r", 0.60)),
+        "runner_trail_r": float(pexit_cfg.get("runner_trail_r", 0.50)),
+        "tight_trail_distance_r": float(pexit_cfg.get("tight_trail_distance_r", 0.35)),
         "perp_allow_shorts": bool(scout_cfg.get("perp_allow_shorts", True)),
         "perp_htf_trend_filter": bool(opt_cfg.get("perp_htf_trend_filter", True)),
         "use_btc_htf_trend_gate": bool(opt_cfg.get("use_btc_htf_trend_gate", True)),
@@ -613,6 +646,8 @@ def build_strategy_config(
         "midway_stop_r": float(pexit_cfg.get("midway_stop_r", -0.35)),
         "use_failed_breakout_exit": eff["use_failed_breakout_exit"],
         "use_early_stall_exit": eff["use_early_stall_exit"],
+        "stop_loss_r": eff["stop_loss_r"],
+        "take_profit_r": eff["take_profit_r"],
         "breakeven_r": float(pexit_cfg.get("breakeven_r", 1.25)),
         "breakeven_offset_r": float(pexit_cfg.get("breakeven_offset_r", 0.10)),
         "trail_activation_r": float(pexit_cfg.get("trail_activation_r", 1.5)),

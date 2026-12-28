@@ -4375,14 +4375,14 @@
     prevEquity = eqNum;
 
     const dp = $("dailyPnlVal");
-    const upnlNum = Number(st.unrealized_pnl || 0);
+    const upnlNum = Number(st.net_unrealized_pnl ?? st.unrealized_pnl ?? 0);
     const upnlDir = (prevTotalUpnl !== null && Math.abs(upnlNum - prevTotalUpnl) >= 0.005) ? (upnlNum > prevTotalUpnl ? 1 : -1) : 0;
     dp.className = "metric-val " + (st.daily_pnl >= 0 ? "pos" : "neg");
     dp.innerHTML = fmtUsd(st.daily_pnl, true) + tickArrowHtml(upnlDir);
     if (upnlDir !== 0) applyTickFlash(dp, upnlDir);
     const dpSub = $("dailyPnlSub");
     dpSub.innerHTML =
-      (st.daily_pnl_pct >= 0 ? "+" : "") + st.daily_pnl_pct.toFixed(2) + "% | UNRL " + fmtUsd(upnlNum, true) + tickArrowHtml(upnlDir);
+      (st.daily_pnl_pct >= 0 ? "+" : "") + st.daily_pnl_pct.toFixed(2) + "% | OPEN NET " + fmtUsd(upnlNum, true) + tickArrowHtml(upnlDir);
     if (upnlDir !== 0) applyTickFlash(dpSub, upnlDir);
     prevTotalUpnl = upnlNum;
 
@@ -4459,7 +4459,7 @@
       nextPosHtml = pos.map(p => {
         const pid = String(p.id || "");
         const markPx = Number(p.mark_price || 0);
-        const unrl = Number(p.unrealized_pnl || 0);
+        const unrl = Number(p.net_unrealized_pnl ?? p.unrealized_pnl ?? 0);
         const prevM = prevMarks[pid];
         const prevU = prevUpnl[pid];
         const markDir = (prevM !== undefined && markPx !== prevM) ? (markPx > prevM ? 1 : -1) : 0;
@@ -4485,7 +4485,7 @@
               : ((markPx - Number(p.stop_price)) / markPx * 100))
             : 0);
         const stopDangerCls = pctToStop <= 1.5 ? " danger" : "";
-        const targetLabel = p.trailing_active ? "TRAIL" : "TARGET";
+        const targetLabel = p.trailing_active ? "TRAIL" : (p.target_active ? "TAKE PROFIT" : "REF, NO AUTO EXIT");
         const laneLbl = String(p.lane || "").toUpperCase();
         const posStatus = String(p.status || "OPEN").toUpperCase();
         const isPos = unrl >= 0;
@@ -4507,6 +4507,7 @@
                   ${fmtUsd(unrl, true)}${tickArrowHtml(upnlDir)}
                 </span>
                 <span class="pos-r ${cls}">${rMult >= 0 ? "+" : ""}${rMult.toFixed(2)}R</span>
+                <span style="display:block; font-size:9.5px; color:var(--text-muted);">NET · COSTS ${fmtUsd(p.close_cost_usd || 0)}</span>
               </div>
             </div>
             <div class="pos-prices">
@@ -5233,7 +5234,7 @@
   function openClosePositionModal(id) {
     const pos = ((liveState && liveState.positions) || []).find(p => String(p.id) === String(id));
     if (!pos) return;
-    const isPos = Number(pos.unrealized_pnl || 0) >= 0;
+    const isPos = Number(pos.net_unrealized_pnl ?? pos.unrealized_pnl ?? 0) >= 0;
     openHudModal({
       title: "CONFIRM CLOSE // " + pos.side + " " + pos.symbol,
       tone: "pink",
@@ -5244,8 +5245,8 @@
             <div class="hud-modal-kv-val">${escModal(pos.side)} ${escModal(pos.symbol)} (${escModal(String(pos.lane || "").toUpperCase())})</div>
           </div>
           <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">UNREALIZED P&amp;L</div>
-            <div class="hud-modal-kv-val ${isPos ? "pos" : "neg"}">${fmtUsd(pos.unrealized_pnl, true)} (${pos.r_multiple >= 0 ? "+" : ""}${Number(pos.r_multiple || 0).toFixed(2)}R)</div>
+            <div class="hud-modal-kv-lbl">NET IF CLOSED NOW</div>
+            <div class="hud-modal-kv-val ${isPos ? "pos" : "neg"}">${fmtUsd(pos.net_unrealized_pnl ?? pos.unrealized_pnl, true)} (${pos.r_multiple >= 0 ? "+" : ""}${Number(pos.r_multiple || 0).toFixed(2)}R)</div>
           </div>
           <div class="hud-modal-kv">
             <div class="hud-modal-kv-lbl">SIZE / NOTIONAL</div>
@@ -5302,12 +5303,12 @@
       showToast("NO OPEN POSITIONS TO FLATTEN", false);
       return;
     }
-    const totalUnrl = positions.reduce((acc, p) => acc + Number(p.unrealized_pnl || 0), 0);
+    const totalUnrl = positions.reduce((acc, p) => acc + Number(p.net_unrealized_pnl ?? p.unrealized_pnl ?? 0), 0);
     const listHtml = positions.map(p => {
-      const cls = Number(p.unrealized_pnl || 0) >= 0 ? "pos" : "neg";
+      const cls = Number(p.net_unrealized_pnl ?? p.unrealized_pnl ?? 0) >= 0 ? "pos" : "neg";
       return `<div class="hud-modal-list-row">
         <span><b>${escModal(p.side)} ${escModal(p.symbol)}</b> · ${fmtUsd(p.notional_usd)}</span>
-        <span class="hud-modal-kv-val ${cls}" style="margin:0; font-size:11.5px;">${fmtUsd(p.unrealized_pnl, true)}</span>
+        <span class="hud-modal-kv-val ${cls}" style="margin:0; font-size:11.5px;">${fmtUsd(p.net_unrealized_pnl ?? p.unrealized_pnl, true)}</span>
       </div>`;
     }).join("");
 
@@ -5316,7 +5317,7 @@
       tone: "pink",
       bodyHtml: `
         <div class="hud-modal-notice danger">
-          Closes all <b>${positions.length}</b> open position(s) immediately. Combined unrealized P&amp;L: <b>${fmtUsd(totalUnrl, true)}</b>.
+          Closes all <b>${positions.length}</b> open position(s) immediately. Combined net if closed now: <b>${fmtUsd(totalUnrl, true)}</b>.
         </div>
         <div class="hud-modal-list">${listHtml}</div>
       `,
@@ -5344,7 +5345,7 @@
   function openPositionDetailModal(id) {
     const p = ((liveState && liveState.positions) || []).find(x => String(x.id) === String(id));
     if (!p) return;
-    const isPos = Number(p.unrealized_pnl || 0) >= 0;
+    const isPos = Number(p.net_unrealized_pnl ?? p.unrealized_pnl ?? 0) >= 0;
     const taxBucket = String(p.lane || "").toLowerCase() === "perp" ? "§ 20 EStG (Termingeschäft)" : "§ 23 EStG (Private Spot)";
     openHudModal({
       title: "POSITION DETAIL // " + p.side + " " + p.symbol,
@@ -5352,8 +5353,8 @@
       bodyHtml: `
         <div class="hud-modal-kv-grid">
           <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">UNREALIZED P&amp;L / R</div>
-            <div class="hud-modal-kv-val ${isPos ? "pos" : "neg"}">${fmtUsd(p.unrealized_pnl, true)} (${p.r_multiple >= 0 ? "+" : ""}${Number(p.r_multiple || 0).toFixed(2)}R)</div>
+            <div class="hud-modal-kv-lbl">NET IF CLOSED NOW / PRICE R</div>
+            <div class="hud-modal-kv-val ${isPos ? "pos" : "neg"}">${fmtUsd(p.net_unrealized_pnl ?? p.unrealized_pnl, true)} (${p.r_multiple >= 0 ? "+" : ""}${Number(p.r_multiple || 0).toFixed(2)}R)</div>
           </div>
           <div class="hud-modal-kv">
             <div class="hud-modal-kv-lbl">LANE / VENUE</div>
@@ -5368,11 +5369,11 @@
             <div class="hud-modal-kv-val">${fmtPx(p.mark_price)} ${p.mark_live ? "● LIVE" : ""}</div>
           </div>
           <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">HARD STOP (-1R)</div>
+            <div class="hud-modal-kv-lbl">STOP (${Number(p.stop_r ?? -1).toFixed(2)}R)</div>
             <div class="hud-modal-kv-val neg">${fmtPx(p.stop_price)} (${escModal(p.stop_status || "ARMED")})</div>
           </div>
           <div class="hud-modal-kv">
-            <div class="hud-modal-kv-lbl">TARGET (+2R)</div>
+            <div class="hud-modal-kv-lbl">${p.target_active ? "TAKE PROFIT" : "REFERENCE, NO AUTO EXIT"} (+${Number(p.target_r ?? 2).toFixed(2)}R)</div>
             <div class="hud-modal-kv-val pos">${fmtPx(p.target_price)}</div>
           </div>
           <div class="hud-modal-kv">
@@ -5500,15 +5501,15 @@
     {
       id: "g1_hybrid",
       name: "G1 Hybrid S8",
-      badge: "RECOMMENDED",
-      stats: "+64.99R · PF 1.32 · Calmar 3.23 (3/6 cap)",
+      badge: "UNTESTED ON 5M",
+      stats: "No valid 5m score (old number was from 15m)",
       summary: "15m LONG 20-bar breakouts + 15m SHORT EMA20 pullbacks · Closed 1h Coin & BTC gate · S8 exits (0% partial, BE +1.25R/+0.10R, 1.5R trail, 24b profit-aware time stop) · 3 same-side / 6 max perps",
     },
     {
       id: "g1_long_only",
       name: "G1 Long-Only S8",
-      badge: "CLEANEST EDGE",
-      stats: "+41.49R · PF 1.53 · Calmar 4.92 · 0 Halt Days",
+      badge: "FAILED TEST",
+      stats: "Test 2020 to May 2025 on 5m: -0.15R/trade · PF 0.74",
       summary: "15m LONG 20-bar breakouts only (perp SHORTs OFF) · Closed 1h Coin & BTC gate · S8 exits (0% partial, BE +1.25R/+0.10R, 1.5R trail, 24b profit-aware time stop) · 3 same-side / 6 max perps",
     },
     {
@@ -5906,7 +5907,7 @@
       renderState(st);
       lastSignalId = newestSig;
       lastCycleCount = st.scan_cycles_completed;
-      lastUnrealized = st.unrealized_pnl;
+      lastUnrealized = st.net_unrealized_pnl ?? st.unrealized_pnl;
       lastEquityVal = st.equity;
       lastPosCount = posCount;
       lastCopyDetections = copyDet;

@@ -16,13 +16,15 @@ class StrategyLabAgent:
         self.settings = settings or load_settings()
 
     def rule_hash(self) -> str:
-        spec = {
-            "preceding_bars": self.settings["scout"]["preceding_bars"],
-            "rel_vol_min": self.settings["scout"]["rel_vol_min"],
-            "target_r": self.settings["exits"]["target_r"],
-            "time_bars": self.settings["exits"]["time_bars"],
-            "entry_delay_bars": 1,
-        }
+        # Every section that can change a trade. Trades with different hashes must never be pooled in one result.
+        sections = (
+            "scout", "exits", "perp_exit", "meme_exit", "meme_tripwires", "meme_confluence", "cost_gate",
+            "optional_entry_filters", "copy_signals", "macro_regime", "risk_per_trade", "size_caps",
+            "open_positions_max", "open_positions_max_by_lane", "max_same_side_perps", "total_open_risk_cap",
+            "open_risk_cap_by_lane", "correlated_groups", "pause_at_daily_loss", "reentry_cooldown_min",
+            "meme_no_rebuy_after_exit_hours", "perp_leverage", "hl_taker_fee_bp",
+        )
+        spec = {"code_rev": 2, **{k: self.settings.get(k) for k in sections}}
         return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:12]
 
     def _simulate_slice(

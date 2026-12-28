@@ -107,8 +107,14 @@ def hl_meta_and_ctxs() -> Dict[str, Any]:
     return {"raw": raw, "by_coin": by_coin, "fetched_at": time.time()}
 
 
-def hl_l2_book(coin: str) -> Dict[str, Any]:
-    raw = hl_post({"type": "l2Book", "coin": coin})
+def hl_all_mids(timeout: float = 3.0) -> Dict[str, float]:
+    """Live mid price of every perp in one light request."""
+    raw = hl_post({"type": "allMids"}, timeout=timeout)
+    return {str(k): float(v) for k, v in raw.items() if not str(k).startswith("@")}
+
+
+def hl_l2_book(coin: str, timeout: float = 12.0) -> Dict[str, Any]:
+    raw = hl_post({"type": "l2Book", "coin": coin}, timeout=timeout)
     levels = raw.get("levels", [[], []])
     bids = [(float(x["px"]), float(x["sz"])) for x in levels[0]]
     asks = [(float(x["px"]), float(x["sz"])) for x in levels[1]]

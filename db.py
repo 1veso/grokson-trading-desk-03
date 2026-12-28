@@ -532,7 +532,15 @@ STRATEGY_OVERRIDE_SCHEMA: Dict[str, tuple[str, str]] = {
     "preceding_bars": ("scout", "int"),
     "perp_stop_min_pct": ("scout", "float"),
     "perp_stop_max_pct": ("scout", "float"),
+    "perp_atr_stop_mult": ("scout", "float"),
     "time_bars": ("exits", "int"),
+    "stop_loss_r": ("perp_exit", "float"),
+    "take_profit_r": ("perp_exit", "float"),
+    "breakeven_r": ("perp_exit", "float"),
+    "trail_activation_r": ("perp_exit", "float"),
+    "early_trail_r": ("perp_exit", "float"),
+    "runner_trail_r": ("perp_exit", "float"),
+    "tight_trail_distance_r": ("perp_exit", "float"),
     "perp_htf_trend_filter": ("optional_entry_filters", "bool"),
     "use_btc_htf_trend_gate": ("optional_entry_filters", "bool"),
     "use_short_pullback_ema": ("optional_entry_filters", "bool"),
@@ -584,6 +592,14 @@ def _coerce_override_value(key: str, raw: Any) -> tuple[bool, Any]:
         if key == "perp_stop_min_pct" and not (0.002 <= fv <= 0.05):
             return False, None
         if key == "perp_stop_max_pct" and not (0.005 <= fv <= 0.15):
+            return False, None
+        if key == "perp_atr_stop_mult" and not (0.5 <= fv <= 6.0):
+            return False, None
+        if key == "stop_loss_r" and not (0.25 <= fv <= 1.0):
+            return False, None
+        if key == "take_profit_r" and not (fv == 0.0 or 0.5 <= fv <= 10.0):
+            return False, None
+        if key in ("breakeven_r", "trail_activation_r", "early_trail_r", "runner_trail_r", "tight_trail_distance_r") and not (0.1 <= fv <= 5.0):
             return False, None
         return True, fv
     return False, None

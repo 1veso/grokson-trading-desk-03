@@ -1,7 +1,9 @@
 """Agent 7 — Monitor: 5m exits, 5s meme quote polling, UNPRICED partial exit handling, 3-miss watchdog, midnight & live venue reconcile, flatten."""
 from __future__ import annotations
 
+import functools
 import json
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -14,8 +16,26 @@ import smart_wallets
 from feeds import jupiter_sell_price
 
 
+def _locked(fn):
+    """Serialize position changes between the live exit thread and the main loop."""
+    @functools.wraps(fn)
+    def wrapper(self, *a, **k):
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return fn(self, *a, **k)
+        with lock:
+            return fn(self, *a, **k)
+    return wrapper
+
+
 class MonitorAgent:
+    LIVE_GAP_S = 30.0  # longer than this without a live price = the closed 5m bar has to cover the gap
+
     def __init__(self, db: DeskDB, governor: RiskGovernor, settings: Optional[Dict[str, Any]] = None):
+        self._lock = threading.RLock()
+        self._live_since: Optional[float] = None
+        self._live_last: Optional[float] = None
+        self._gap_stops: Dict[str, float] = {}
         self.db = db
         self.governor = governor
         self.settings = settings or load_settings()
@@ -28,8 +48,12 @@ class MonitorAgent:
             ab_shadow.ensure_schema(conn)
         self.rebuild_state()
 
+    @_locked
     def rebuild_state(self) -> Dict[str, Dict[str, Any]]:
         self.active_positions = {}
+        # Which 5m sub-bars were already applied must survive rebuilds and restarts; otherwise old lows are
+        # replayed against a stop that has since been raised, which fakes a trailing exit.
+        applied = self._load_applied_bars()
         with self.db.connect() as conn:
             rows = conn.execute("SELECT * FROM positions WHERE status IN ('OPEN', 'UNPRICED')").fetchall()
             for r in rows:
@@ -37,12 +61,26 @@ class MonitorAgent:
                 pos = dict(r)
                 pos["stop_order_status"] = stop_row["status"] if stop_row else "MISSING"
                 self._init_trail_state(conn, pos)
+                if applied.get(r["id"]):
+                    pos["_last_sub_T"] = int(applied[r["id"]])
                 self.active_positions[r["id"]] = pos
                 if pos.get("lane") == "meme" and self._ab_enabled():
                     ab_shadow.open_rows_for_position(conn, pos, self._mint_of(pos))
         self.db.log_event("monitor", "STATE_REBUILT", f"Rebuilt {len(self.active_positions)} open positions with stops intact")
         self.db.heartbeat("monitor", "OK", f"Tracking {len(self.active_positions)} open positions")
         return self.active_positions
+
+    def _load_applied_bars(self) -> Dict[str, int]:
+        try:
+            raw = json.loads(self.db.get_meta("perp_applied_sub_bars_json", "") or "{}")
+            return {str(k): int(v) for k, v in raw.items()}
+        except Exception:
+            return {}
+
+    def _save_applied_bars(self) -> None:
+        self.db.set_meta("perp_applied_sub_bars_json", json.dumps({
+            pid: int(p["_last_sub_T"]) for pid, p in self.active_positions.items() if p.get("_last_sub_T")
+        }))
 
     @staticmethod
     def _closed_bars_since_open(pos: Dict[str, Any], bar: Dict[str, Any]) -> int:
@@ -55,6 +93,7 @@ class MonitorAgent:
             return 0
         return int(-(-span_ms // tf_ms))  # ceil
 
+    @_locked
     def check_bar(
         self,
         symbol: str,
@@ -95,6 +134,7 @@ class MonitorAgent:
                         continue  # this 5m sub-bar was already applied to this position
                     if sub_T:
                         pos["_last_sub_T"] = sub_T
+                        self._save_applied_bars()
                     new_bar_closed = False
                     bars_held = int(pos["bars_held"])
             else:
@@ -118,8 +158,18 @@ class MonitorAgent:
                         exit_reason, exit_px = "TIME_12", float(bar["c"])
             else:
                 partial_evt = None
+                gap_stop: Optional[float] = None
+                if run_stop_step and bar_clock:
+                    run_stop_step, gap_stop = self._bar_needs_stop_pass(pos, bar)
+                if gap_stop is not None:
+                    is_short = str(pos.get("side") or "LONG").upper() == "SHORT"
+                    if (float(bar["h"]) >= gap_stop) if is_short else (float(bar["l"]) <= gap_stop):
+                        o = float(bar.get("o") or gap_stop)
+                        exit_reason, exit_px = "STOP", (max(gap_stop, o) if is_short else min(gap_stop, o))
                 if run_stop_step:
-                    exit_reason, exit_px, partial_evt = self._perp_step(pos, float(bar["h"]), float(bar["l"]))
+                    exit_reason, exit_px, partial_evt = self._perp_step(
+                        pos, float(bar["h"]), float(bar["l"]), float(bar["o"]) if bar.get("o") else None
+                    )
                 if partial_evt:
                     closed_events.append(partial_evt)
                 # Time / failed-breakout / stall rules are bar-close rules: only evaluate when a new bar closed
@@ -174,6 +224,76 @@ class MonitorAgent:
                         conn.execute("UPDATE ab_shadow_trades SET bars_held=? WHERE variant='A' AND source_position_id=? AND status='OPEN'", (bars_held, pos_id))
         return closed_events
 
+    # ---------- live perp exits (every ~2s) ----------
+    @_locked
+    def mark_live_coverage(self, now: Optional[float] = None) -> None:
+        """Remember since when prices have been watched without a gap."""
+        t = float(now if now is not None else time.time())
+        if self._live_last is None or t - self._live_last > self.LIVE_GAP_S:
+            self._live_since = t
+            self._gap_stops = {pid: float(p["stop_price"]) for pid, p in self.active_positions.items() if p.get("lane") == "perp"}
+        self._live_last = t
+
+    @_locked
+    def check_perp_live(self, mids: Dict[str, float], book_fn=None, now: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Check every open perp against the live mid. Exits fill at the real order book for the position's size."""
+        events: List[Dict[str, Any]] = []
+        self.mark_live_coverage(now)
+        for pos_id, pos in list(self.active_positions.items()):
+            if pos.get("lane") != "perp":
+                continue
+            if not self._db_still_open(pos_id):  # closed from the HUD
+                self.active_positions.pop(pos_id, None)
+                continue
+            px = float(mids.get(pos["symbol"]) or 0.0)
+            if px <= 0.0:
+                continue
+            reason, level, partial = self._perp_step(pos, px, px, px)
+            if partial:
+                events.append(partial)
+            if not reason:
+                continue
+            fill, exact = float(level), reason == "TAKE_PROFIT"  # take profit = resting limit at its level
+            if not exact and book_fn is not None:
+                vwap = self._exit_vwap(pos, book_fn)
+                if vwap:
+                    short = str(pos.get("side") or "LONG").upper() == "SHORT"
+                    fill, exact = (max(fill, vwap) if short else min(fill, vwap)), True
+            evt = self._close_position(pos, fill, reason, int(pos["bars_held"]), px_is_fill=exact)
+            self.active_positions.pop(pos_id, None)
+            if not evt.get("already_closed"):
+                events.append(evt)
+        return events
+
+    @staticmethod
+    def _exit_vwap(pos: Dict[str, Any], book_fn) -> Optional[float]:
+        """Average price for closing the full size against the current book; None if unavailable."""
+        from agents.cost import walk_book
+        try:
+            book = book_fn(pos["symbol"])
+            levels = book["asks"] if str(pos.get("side") or "LONG").upper() == "SHORT" else book["bids"]
+            walked = walk_book(levels, float(pos["qty"]) * float(levels[0][0]))
+            return float(walked["vwap"] if walked["filled"] else walked["worst_px"]) or None
+        except Exception:
+            return None
+
+    def _bar_needs_stop_pass(self, pos: Dict[str, Any], bar: Dict[str, Any]) -> tuple[bool, Optional[float]]:
+        """Closed 5m bars are only the backup for times without live prices. Re-checking a bar the live engine
+        already watched would compare its early lows with a stop that was raised later in the same bar.
+        Returns (run the normal stop step, stop level that applied before live prices started)."""
+        if self._live_since is None or self._live_last is None or "t" not in bar or "T" not in bar:
+            return True, None
+        t0, t1 = float(bar["t"]) / 1000.0, float(bar["T"]) / 1000.0
+        opened = float(pos.get("opened_at") or 0.0)
+        if t1 < self._live_since:
+            return True, None
+        if t1 > self._live_last + self.LIVE_GAP_S:
+            return not int(pos.get("trailing_active") or 0), None
+        if t0 >= self._live_since or opened >= self._live_since:
+            return False, None
+        return False, self._gap_stops.get(pos["id"])
+
+    @_locked
     def check_meme_price(self, pos_id: str, px: float) -> Optional[Dict[str, Any]]:
         """Live 20s price check for an open meme position (no bar increment).
         Returns the close event, or the PARTIAL_2R event (evt["partial"]=True); a close that follows a partial
@@ -251,6 +371,8 @@ class MonitorAgent:
         f = lambda k, d: float(c.get(k, d))
         b = lambda k, d: str(c.get(k, d)).lower() in ("true", "1", "yes")
         return {
+            "stop_loss_r": f("stop_loss_r", 1.0),
+            "take_profit_r": f("take_profit_r", 0.0),
             "breakeven_r": f("breakeven_r", 1.0),
             "breakeven_offset_r": f("breakeven_offset_r", 0.1),
             "use_fee_covered_breakeven": b("use_fee_covered_breakeven", False),
@@ -304,9 +426,18 @@ class MonitorAgent:
             pos["peak_price"] = float(pos["entry_price"]); changed = True
         pos["trailing_active"] = int(pos.get("trailing_active") or 0)
         pos["partial_taken"] = int(pos.get("partial_taken") or 0)
+        if changed and pos.get("lane") == "perp":
+            cfg = self._perp_cfg()
+            sgn = -1.0 if str(pos.get("side") or "LONG").upper() == "SHORT" else 1.0
+            entry, R = float(pos["entry_price"]), self._r_unit(pos)
+            if 0.0 < cfg["stop_loss_r"] < 1.0:
+                pos["stop_price"] = round(entry - sgn * cfg["stop_loss_r"] * R, 8)
+                conn.execute("UPDATE orders SET limit_price=? WHERE cloid=?", (pos["stop_price"], pos.get("stop_cloid")))
+            if cfg["take_profit_r"] > 0.0:
+                pos["target_price"] = round(entry + sgn * cfg["take_profit_r"] * R, 8)
         if changed:
-            conn.execute("UPDATE positions SET initial_stop_price=?, peak_price=? WHERE id=?",
-                         (pos["initial_stop_price"], pos["peak_price"], pos["id"]))
+            conn.execute("UPDATE positions SET initial_stop_price=?, peak_price=?, stop_price=?, target_price=? WHERE id=?",
+                         (pos["initial_stop_price"], pos["peak_price"], float(pos["stop_price"]), float(pos["target_price"]), pos["id"]))
 
     def _persist_trail(self, pos: Dict[str, Any]) -> None:
         with self.db.connect() as conn:
@@ -346,7 +477,7 @@ class MonitorAgent:
             return ("TRAILING_STOP" if pos["trailing_active"] else "STOP"), float(pos["stop_price"])
         return None, None
 
-    def _perp_step(self, pos: Dict[str, Any], hi: float, lo: float):
+    def _perp_step(self, pos: Dict[str, Any], hi: float, lo: float, open_px: Optional[float] = None):
         """Perp stepped runner: +1R stop->BE+offset; +1.4R trail 0.55R; +2R partial & trail 0.45R; +3R trail 0.35R. LONG & SHORT."""
         if pos.get("initial_stop_price") is None:
             pos["initial_stop_price"] = float(pos["stop_price"])
@@ -357,11 +488,17 @@ class MonitorAgent:
         adverse, favorable = (hi, lo) if short else (lo, hi)
         hit = (adverse >= stop) if short else (adverse <= stop)
         if hit:  # conservative: stop checked first within a bar
+            # A bar that opens beyond the stop cannot fill at the stop: use the worse of stop and open.
+            fill = stop if not open_px else (max(stop, open_px) if short else min(stop, open_px))
             if int(pos.get("trailing_active") or 0):
-                return "TRAILING_STOP", stop, None
+                return "TRAILING_STOP", fill, None
             if abs(stop - entry) <= 1e-12 * max(1.0, abs(entry)) or ((stop <= entry) if short else (stop >= entry)):
-                return "BREAKEVEN_STOP", stop, None
-            return "STOP", stop, None
+                return "BREAKEVEN_STOP", fill, None
+            return "STOP", fill, None
+        if cfg["take_profit_r"] > 0.0:
+            tp = entry + sgn * cfg["take_profit_r"] * R
+            if (favorable <= tp) if short else (favorable >= tp):
+                return "TAKE_PROFIT", tp, None
         better = min if short else max
         before = (stop, pos.get("peak_price"), int(pos.get("trailing_active") or 0), int(pos.get("partial_taken") or 0))
         peak = better(float(pos.get("peak_price") or entry), favorable)
@@ -525,6 +662,7 @@ class MonitorAgent:
                 "partial": True, "remaining_qty": pos["qty"], "new_stop": pos["stop_price"],
                 "fraction": frac, "lane": pos["lane"], "quote_source": quote_source}
 
+    @_locked
     def attach_wallet_snapshot(self, pos_id: str, snap: Dict[str, Any]) -> None:
         raw = json.dumps(snap)
         with self.db.connect() as conn:
@@ -534,6 +672,7 @@ class MonitorAgent:
         if pos_id in self.active_positions:
             self.active_positions[pos_id]["wallet_snap_json"] = raw
 
+    @_locked
     def check_meme_tripwires(
         self,
         pos_id: str,
@@ -608,15 +747,21 @@ class MonitorAgent:
             self.active_positions[pos_id]["status"] = "UNPRICED"
         self.db.log_event("monitor", "UNPRICED_EXPOSURE", f"Position {pos_id} marked UNPRICED: {reason}", level="CRITICAL")
 
+    @_locked
     def flatten_all(self, mark_prices: Optional[Dict[str, float]] = None) -> List[Dict[str, Any]]:
-        """Close all open paper positions immediately at mark/entry price and cancel resting tickets."""
+        """Close all open paper positions at the live market price and cancel resting tickets.
+        A position without a live price stays open: booking it at entry would invent a result."""
+        from controls import fetch_manual_exit_price
         mark_prices = mark_prices or {}
         closed: List[Dict[str, Any]] = []
         with self.db.connect() as conn:
             conn.execute("UPDATE tickets SET status='CANCELED', decision_reason='FLATTEN' WHERE status IN ('APPROVED','PENDING')")
         for pos_id, pos in list(self.active_positions.items()):
-            px = float(mark_prices.get(pos["symbol"]) or pos["entry_price"])
-            evt = self._close_position(pos, px, "FLATTEN", int(pos["bars_held"]))
+            px = float(mark_prices.get(pos["symbol"]) or fetch_manual_exit_price(pos)[0] or 0.0)
+            if px <= 0.0:
+                self.db.log_event("monitor", "FLATTEN_NO_PRICE", f"{pos['symbol']} kept open: no live price", level="CRITICAL", symbol=pos["symbol"])
+                continue
+            evt = self._close_position(pos, px, "FLATTEN", int(pos["bars_held"]), px_is_fill=True)
             self.active_positions.pop(pos_id, None)
             if not evt.get("already_closed"):
                 closed.append(evt)
@@ -628,7 +773,7 @@ class MonitorAgent:
             row = conn.execute("SELECT status FROM positions WHERE id=?", (pos_id,)).fetchone()
         return bool(row) and row["status"] in ("OPEN", "UNPRICED")
 
-    def _close_position(self, pos: Dict[str, Any], exit_px: float, reason: str, bars_held: int) -> Dict[str, Any]:
+    def _close_position(self, pos: Dict[str, Any], exit_px: float, reason: str, bars_held: int, px_is_fill: bool = False) -> Dict[str, Any]:
         # Guard: the HUD (server.py) may have manually closed this row in SQLite while we held it in memory.
         if not self._db_still_open(pos["id"]):
             self.active_positions.pop(pos["id"], None)
@@ -642,7 +787,8 @@ class MonitorAgent:
         raw_exit_px = float(exit_px)
         stop_slip_usd = 0.0
         if (
-            pos.get("lane") == "perp"
+            not px_is_fill  # a real order book price already contains the slippage
+            and pos.get("lane") == "perp"
             and str(self.settings.get("mode", "PAPER")).upper() == "PAPER"
             and reason in ("STOP", "TRAILING_STOP", "BREAKEVEN_STOP")
             and raw_exit_px > 0.0
@@ -677,7 +823,7 @@ class MonitorAgent:
             if pos.get("stop_cloid"):
                 conn.execute(
                     "UPDATE orders SET status=?, updated_at=? WHERE cloid=?",
-                    ("FILLED" if reason in ("STOP", "TRAILING_STOP", "BREAKEVEN_STOP") else "CANCELED", time.time(), pos["stop_cloid"]),
+                    ("FILLED" if reason in ("STOP", "TRAILING_STOP", "BREAKEVEN_STOP", "TAKE_PROFIT") else "CANCELED", time.time(), pos["stop_cloid"]),
                 )
             if pos.get("lane") == "meme":
                 ab_shadow.mirror_a_leg(conn, pos["id"], gross, total_fees, slippage_usd, net, True, exit_px, reason, bars_held)

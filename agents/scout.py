@@ -234,6 +234,9 @@ class ScoutAgent:
             first_fail = f"low_meme_liq:{meme_liq_usd:.0f}<{self.cfg['meme_liq_min']}"
         elif lane == "meme" and opt_filter(self.settings, "use_meme_pool_age_filter") and meme_pool_age_min < float(self.cfg["meme_pool_age_min"]):
             first_fail = f"young_pool:{meme_pool_age_min:.1f}m<{self.cfg['meme_pool_age_min']}m"
+        elif ticket_kind == "BASIS" and not (side == "SHORT" and has_entry_trigger):
+            # A perp premium with flat volume is not a breakout: log it, never buy it.
+            first_fail = f"basis_not_tradeable:premium={perp_premium_bp:.1f}bp"
         elif ticket_kind == "BREAKOUT" and not has_entry_trigger:
             gap_bp = ((breakout_high - close_px) / breakout_high * 10000.0) if breakout_high > 0 else 0.0
             if use_short_pullback:

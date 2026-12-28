@@ -34,6 +34,7 @@ class TestPerpSizingBump(unittest.TestCase):
 
     def test_sizing_1pct_stop(self):
         self.s["paper_equity"] = 7500.0
+        self.s["risk_per_trade"]["liquid"] = 0.03  # sizing math at the $30k cap
         a = self.gov.size_for_trade("perp", 100.0, 99.0, equity_usd=7500.0)
         self.assertAlmostEqual(a["notional_usd"], 22500.0, places=2)
         self.assertAlmostEqual(a["risk_usd"], 225.0, places=2)

@@ -340,9 +340,10 @@ def build_live_state() -> Dict[str, Any]:
         # Open/active positions + stop order status (all non-CLOSED rows, newest first)
         pos_rows = conn.execute(
             """
-            SELECT p.*, o.status AS stop_order_status
+            SELECT p.*, o.status AS stop_order_status, t.cost_bp AS ticket_cost_bp
             FROM positions p
             LEFT JOIN orders o ON o.cloid = p.stop_cloid
+            LEFT JOIN tickets t ON t.id = p.ticket_id
             WHERE UPPER(COALESCE(p.status, '')) != 'CLOSED'
             ORDER BY p.opened_at DESC, p.rowid DESC
             """
@@ -437,7 +438,14 @@ def build_live_state() -> Dict[str, Any]:
     # Compute live mark-to-market positions
     positions: List[Dict[str, Any]] = []
     total_unrealized_pnl = 0.0
+    total_net_unrealized = 0.0
     total_open_risk_pct = 0.0
+    try:
+        meme_marks = json.loads(meta.get("meme_marks_json") or "{}")
+    except Exception:
+        meme_marks = {}
+    pexit = settings.get("perp_exit") or {}
+    perp_tp_r = float(pexit.get("take_profit_r", 0.0) or 0.0)
     any_unarmed_stop = False
 
     def _safe_copy_meta(raw: Any) -> Dict[str, Any]:
@@ -470,8 +478,9 @@ def build_live_state() -> Dict[str, Any]:
             mark_px = mids.get(clean_sym, mids.get(sym, entry_px))
             is_live_mark = (clean_sym in mids) or (sym in mids)
         else:
-            mark_px = entry_px
-            is_live_mark = False
+            mm = meme_marks.get(r["id"]) or {}
+            is_live_mark = float(mm.get("px") or 0.0) > 0 and time.time() - float(mm.get("ts") or 0.0) < 60.0
+            mark_px = float(mm["px"]) if is_live_mark else entry_px
 
         if side == "SHORT":
             unrl = (entry_px - mark_px) * qty
@@ -489,6 +498,14 @@ def build_live_state() -> Dict[str, Any]:
         stop_status = str(r["stop_order_status"] or "ARMED").upper()
         if stop_status != "ARMED":
             any_unarmed_stop = True
+
+        # What closing now would book: price move minus both fees, funding and the estimated cost of crossing the book.
+        is_perp = str(r["lane"] or "").lower() == "perp"
+        fee_bp = float(settings.get("hl_taker_fee_bp", 4.5)) if is_perp else 25.0
+        cross_bp = max(0.0, (float(r["ticket_cost_bp"] or 0.0) - 2.0 * fee_bp) / 2.0) if (is_perp and is_live_mark) else 0.0
+        close_cost = float(r["fees_usd"] or 0.0) + mark_px * qty * (fee_bp + cross_bp) / 10000.0
+        net_unrl = unrl - close_cost - float(r["funding_usd"] or 0.0) - float(r["slippage_usd"] or 0.0)
+        total_net_unrealized += net_unrl
 
         total_unrealized_pnl += unrl
         total_open_risk_pct += float(r["risk_pct"] or 0.0)
@@ -515,6 +532,11 @@ def build_live_state() -> Dict[str, Any]:
             "risk_usd": round(float(r["risk_usd"] or 0.0), 2),
             "risk_pct": round(float(r["risk_pct"] or 0.0) * 100.0, 3),
             "unrealized_pnl": round(unrl, 4),
+            "net_unrealized_pnl": round(net_unrl, 4),
+            "close_cost_usd": round(unrl - net_unrl, 4),
+            "stop_r": (round(((entry_px - stop_px) if side == "SHORT" else (stop_px - entry_px)) / r_unit, 2) if r_unit > 0 else 0.0),
+            "target_r": (round(((entry_px - target_px) if side == "SHORT" else (target_px - entry_px)) / r_unit, 2) if r_unit > 0 else 0.0),
+            "target_active": bool(is_perp and perp_tp_r > 0),
             "r_multiple": round(r_mult, 3),
             "progress_pct": round(max(0.0, min(100.0, progress_pct)), 2),
             "entry_pct": round(max(0.0, min(100.0, entry_pct)), 2),
@@ -540,7 +562,7 @@ def build_live_state() -> Dict[str, Any]:
         })
 
     realized_equity = float(meta.get("paper_equity", str(start_equity)))
-    equity = round(realized_equity + total_unrealized_pnl, 4)
+    equity = round(realized_equity + total_net_unrealized, 4)
     perp_lev_cfg = float(settings.get("perp_leverage", 20))
     for p in positions:
         lev_info = compute_position_leverage(p["lane"], p["notional_usd"], equity, perp_leverage=perp_lev_cfg)
@@ -601,7 +623,7 @@ def build_live_state() -> Dict[str, Any]:
     daily_loss_pct = round(max(0.0, -realized_daily_pnl / realized_equity) * 100.0, 4) if realized_equity > 0 else 0.0
     effective_daily_loss_pct = round(max(0.0, -effective_daily_pnl / realized_equity) * 100.0, 4) if realized_equity > 0 else 0.0
     daily_loss_halted = meta.get("breaker_daily_loss", "0") == "1"
-    daily_pnl = round(realized_daily_pnl + total_unrealized_pnl, 4)
+    daily_pnl = round(realized_daily_pnl + total_net_unrealized, 4)
     daily_pnl_pct = round((daily_pnl / start_equity) * 100.0, 4) if start_equity > 0 else 0.0
 
     recent_closed_trades: List[Dict[str, Any]] = []
@@ -770,6 +792,7 @@ def build_live_state() -> Dict[str, Any]:
         "realized_daily_pnl": round(realized_daily_pnl, 4),
         "effective_daily_pnl": effective_daily_pnl,
         "unrealized_pnl": round(total_unrealized_pnl, 4),
+        "net_unrealized_pnl": round(total_net_unrealized, 4),
         "daily_pnl_pct": daily_pnl_pct,
         "daily_loss_halted": daily_loss_halted,
         "daily_loss_pct": daily_loss_pct,

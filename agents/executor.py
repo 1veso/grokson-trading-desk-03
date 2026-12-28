@@ -668,7 +668,7 @@ class ExecutorAgent:
                         recalc["entry_price"], recalc["stop_price"], recalc["target_price"], recalc["r_unit"],
                         filled_qty, recalc["notional_usd"], recalc["risk_usd"], recalc["risk_pct"],
                         int(recalc.get("max_bars", 12)), stop_cloid, recalc.get("rule_hash", "v1"),
-                        fee_usd, round(max(0.0, slip_bp) / 10000.0 * recalc["notional_usd"], 4),
+                        fee_usd, 0.0,  # entry slippage is already in entry_price (kept in fills.slippage_bp); charging it here counted it twice
                     ),
                 )
                 conn.execute("UPDATE tickets SET status='FILLED' WHERE id=?", (ticket["id"],))

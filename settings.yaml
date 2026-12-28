@@ -162,6 +162,9 @@ macro_regime:
   risk_off_short_mult: 1.0
 
 perp_exit:
+  live_poll_s: 2.0                 # check stops and take profits against live prices this often
+  stop_loss_r: 1.0                 # hard stop at -this many R (1R = planned stop distance)
+  take_profit_r: 0.0               # close everything at +this many R (0 = no take profit, trail only)
   breakeven_r: 1.25
   breakeven_offset_r: 0.10
   use_fee_covered_breakeven: true

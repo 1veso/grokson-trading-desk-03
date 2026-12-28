@@ -44,4 +44,5 @@ def test_meme_not_marked_by_perp_mid(state_fn):
     assert perp["mark_price"] == pytest.approx(1.5)
     assert perp["unrealized_pnl"] == pytest.approx(50.0)
     assert st["unrealized_pnl"] == pytest.approx(50.0)
-    assert st["equity"] - flat["equity"] == pytest.approx(50.0, abs=1e-3)
+    # equity uses net P&L: the 4.5bp exit fee grows with the $50 move
+    assert st["equity"] - flat["equity"] == pytest.approx(50.0 - 50.0 * 0.00045, abs=1e-3)
