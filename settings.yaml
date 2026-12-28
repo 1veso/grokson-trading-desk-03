@@ -174,6 +174,12 @@ perp_exit:
   early_trail_r: 0.60
   partial_r: 2.0
   partial_fraction: 0.0
+  # Scale-out (fractions of the ORIGINAL position): 30% at +0.75R, 50% at +1.5R, last 20% rides the trail
+  scale_out_enabled: true
+  scale_out_1_r: 0.75
+  scale_out_1_fraction: 0.30
+  scale_out_2_r: 1.5
+  scale_out_2_fraction: 0.50
   runner_trail_r: 0.50
   tight_trail_r: 3.0
   tight_trail_distance_r: 0.35

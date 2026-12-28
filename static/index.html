@@ -4546,7 +4546,7 @@
     $("breakersStrip").innerHTML = brks.map(b => {
       const isDl = b.id === "daily_loss";
       const suffix = b.active ? (isDl ? "TRIP · TAP TO LIFT" : "TRIP") : "OK";
-      return `<div class="brk-chip ${b.active ? "tripped" : ""} ${isDl ? "brk-clickable" : ""}" ${isDl ? 'data-breaker-id="daily_loss" role="button" tabindex="0" title="Tap to inspect or lift Daily Loss Limit"' : ""}>${b.label}: ${suffix}</div>` + (b.id === "solana_rpc" ? '<button type="button" class="brk-chip brk-clickable tripped" data-rpc-reset="1" title="Reset Solana RPC breaker (meme lane only)">⟳ RESET RPC</button>' : "");
+      return `<div class="brk-chip ${b.active ? "tripped" : ""} ${isDl ? "brk-clickable" : ""}" ${isDl ? 'data-breaker-id="daily_loss" role="button" tabindex="0" title="Tap to inspect or lift Daily Loss Limit"' : ""}>${b.label}: ${suffix}</div>` + (b.id === "solana_rpc" && b.active ? '<button type="button" class="brk-chip brk-clickable tripped" data-rpc-reset="1" title="Reset Solana RPC indicator (meme trading is not paused)">⟳ RESET RPC</button>' : "");
     }).join("");
 
     // Solana 20s Meme Telemetry

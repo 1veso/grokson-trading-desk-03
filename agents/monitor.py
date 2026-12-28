@@ -171,7 +171,7 @@ class MonitorAgent:
                         pos, float(bar["h"]), float(bar["l"]), float(bar["o"]) if bar.get("o") else None
                     )
                 if partial_evt:
-                    closed_events.append(partial_evt)
+                    closed_events.extend(partial_evt if isinstance(partial_evt, list) else [partial_evt])
                 # Time / failed-breakout / stall rules are bar-close rules: only evaluate when a new bar closed
                 if not exit_reason and new_bar_closed:
                     pcfg = self._perp_cfg()
@@ -250,7 +250,7 @@ class MonitorAgent:
                 continue
             reason, level, partial = self._perp_step(pos, px, px, px)
             if partial:
-                events.append(partial)
+                events.extend(partial if isinstance(partial, list) else [partial])
             if not reason:
                 continue
             fill, exact = float(level), reason == "TAKE_PROFIT"  # take profit = resting limit at its level
@@ -382,6 +382,12 @@ class MonitorAgent:
             "early_trail_r": f("early_trail_r", 0.55),
             "partial_r": f("partial_r", 2.0),
             "partial_fraction": f("partial_fraction", 0.30),
+            # Two-step scale-out: fractions are shares of the ORIGINAL position size.
+            "scale_out_enabled": b("scale_out_enabled", False),
+            "scale_out_1_r": f("scale_out_1_r", 0.75),
+            "scale_out_1_fraction": f("scale_out_1_fraction", 0.30),
+            "scale_out_2_r": f("scale_out_2_r", 1.5),
+            "scale_out_2_fraction": f("scale_out_2_fraction", 0.50),
             "runner_trail_r": f("runner_trail_r", 0.45),
             "tight_trail_r": f("tight_trail_r", 3.0),
             "tight_trail_distance_r": f("tight_trail_distance_r", 0.35),
@@ -527,7 +533,12 @@ class MonitorAgent:
             new_stop = better(new_stop, be_px)
             if was_loss_side and new_stop != stop:
                 self.db.log_event("monitor", "BREAKEVEN_RATCHET", f"{pos['symbol']} {'SHORT' if short else 'LONG'} +{cfg['breakeven_r']}R -> stop to {be_label} {be_px:.6g}", symbol=pos["symbol"])
-        if cfg["partial_fraction"] > 0 and peak_r >= cfg["partial_r"] and not int(pos.get("partial_taken") or 0):
+        if cfg["scale_out_enabled"] and not cfg["partial_fraction"] > 0:
+            partial_evt = self._perp_scale_out(pos, cfg, peak_r, entry, R, sgn) or None
+            if partial_evt:
+                pos["peak_price"] = better(float(pos.get("peak_price") or peak), peak)
+                peak = pos["peak_price"]
+        elif cfg["partial_fraction"] > 0 and peak_r >= cfg["partial_r"] and not int(pos.get("partial_taken") or 0):
             target = entry + sgn * cfg["partial_r"] * R
             partial_evt = self._take_partial(pos, target, cfg["partial_fraction"])
             pos["peak_price"] = better(float(pos.get("peak_price") or peak), peak)
@@ -587,7 +598,57 @@ class MonitorAgent:
             pass
         return float(fallback_px), "dexscreener_fallback"
 
-    def _take_partial(self, pos: Dict[str, Any], px: float, frac: float) -> Optional[Dict[str, Any]]:
+    def _scale_leg_done(self, pos_id: str, suffix: str) -> bool:
+        with self.db.connect() as conn:
+            return conn.execute("SELECT 1 FROM positions WHERE id=?", (f"{pos_id}-{suffix}",)).fetchone() is not None
+
+    def _perp_scale_out(self, pos: Dict[str, Any], cfg: Dict[str, Any], peak_r: float, entry: float, R: float, sgn: float) -> List[Dict[str, Any]]:
+        """Perp scale-out: sell scale_out_1_fraction of the ORIGINAL size at +scale_out_1_r, then
+        scale_out_2_fraction of the ORIGINAL size at +scale_out_2_r; the rest rides the existing trail.
+        Stage is persisted in partial_taken (1 = first leg done, 2 = both done) and each leg has its own
+        closed row id, so repeated polls and restarts never sell a leg twice. Does not move the stop or
+        switch trailing on: breakeven and trail keep their own R thresholds."""
+        legs = [
+            (1, cfg["scale_out_1_r"], cfg["scale_out_1_fraction"], "P075"),
+            (2, cfg["scale_out_2_r"], cfg["scale_out_2_fraction"], "P150"),
+        ]
+        stage = int(pos.get("partial_taken") or 0)
+        if stage == 1 and not self._scale_leg_done(pos["id"], "P075") and self._scale_leg_done(pos["id"], "P2R"):
+            return []  # legacy single partial already sold part of this position
+        evts: List[Dict[str, Any]] = []
+        for n, lvl_r, frac_orig, suffix in legs:
+            if stage >= n or lvl_r <= 0 or frac_orig <= 0 or peak_r < lvl_r:
+                continue
+            if self._scale_leg_done(pos["id"], suffix):
+                stage = n
+                pos["partial_taken"] = n
+                self._persist_trail(pos)
+                continue
+            with self.db.connect() as conn:
+                sold = conn.execute(
+                    "SELECT COALESCE(SUM(qty), 0) FROM positions WHERE status='CLOSED' AND id IN (?, ?, ?)",
+                    (f"{pos['id']}-P075", f"{pos['id']}-P150", f"{pos['id']}-P2R"),
+                ).fetchone()[0]
+            cur = float(pos["qty"])
+            orig = cur + float(sold or 0.0)
+            sell = min(frac_orig * orig, cur)
+            if cur <= 0 or sell <= 0:
+                continue
+            evt = self._take_partial(
+                pos, entry + sgn * lvl_r * R, sell / cur,
+                leg_suffix=suffix, reason=f"PARTIAL_{lvl_r:g}R".replace(".", ""),
+                protect_stop=False, stage=n,
+            )
+            stage = n
+            if evt:
+                evt["fraction"] = frac_orig
+                evt["scale_r"] = lvl_r
+                evts.append(evt)
+        return evts
+
+    def _take_partial(self, pos: Dict[str, Any], px: float, frac: float, *, leg_suffix: str = "P2R",
+                      reason: str = "PARTIAL_2R", protect_stop: bool = True,
+                      stage: Optional[int] = None) -> Optional[Dict[str, Any]]:
         """Book frac of the position as its own CLOSED row (PARTIAL_2R) and shrink the open row (no double counting)."""
         if frac <= 0.0 or float(pos.get("qty") or 0.0) <= 0.0:
             return None
@@ -595,7 +656,7 @@ class MonitorAgent:
         qty = float(pos["qty"]); pq = qty * frac
         quote_source = "mark"
         if pos.get("lane") == "meme":
-            px, quote_source = self._resolve_meme_paper_exit_price(pos, px, qty_override=pq, reason="PARTIAL_2R")
+            px, quote_source = self._resolve_meme_paper_exit_price(pos, px, qty_override=pq, reason=reason)
         entry = float(pos["entry_price"])
         perp_fee_rate = float(self.settings.get("hl_taker_fee_bp", 4.5)) / 10000.0
         fee_rate = 0.0025 if pos["lane"] == "meme" else perp_fee_rate
@@ -605,7 +666,7 @@ class MonitorAgent:
         gross = round(((entry - px) if short else (px - entry)) * pq, 4)
         total_fees = round(entry_fee_part + px * pq * fee_rate, 4)
         net = round(gross - total_fees - fund_part - slip_part, 4)
-        pid = f"{pos['id']}-P2R"
+        pid = f"{pos['id']}-{leg_suffix}"
         closed_ts = time.time()
         with self.db.connect() as conn:
             conn.execute(
@@ -613,11 +674,11 @@ class MonitorAgent:
                    entry_price, stop_price, target_price, r_unit, qty, notional_usd, risk_usd, risk_pct, bars_held, max_bars,
                    stop_cloid, rule_hash, status, exit_reason, exit_price, gross_pnl_usd, fees_usd, funding_usd, slippage_usd, net_pnl_usd,
                    initial_stop_price, peak_price, trailing_active, partial_taken)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'CLOSED','PARTIAL_2R',?,?,?,?,?,?,?,?,0,1)""",
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'CLOSED',?,?,?,?,?,?,?,?,?,0,1)""",
                 (pid, pos["ticket_id"], pos["opened_at"], closed_ts, pos["lane"], pos["venue"], pos["symbol"], pos["group_name"], pos["side"],
                  entry, float(pos["stop_price"]), float(pos["target_price"]), float(pos["r_unit"]), pq, float(pos["notional_usd"]) * frac,
                  float(pos["risk_usd"]) * frac, 0.0, int(pos["bars_held"]), int(pos["max_bars"]), None, pos["rule_hash"],
-                 px, gross, total_fees, fund_part, slip_part, net, pos.get("initial_stop_price"), px))
+                 reason, px, gross, total_fees, fund_part, slip_part, net, pos.get("initial_stop_price"), px))
         rem = 1.0 - frac
         pos["qty"] = qty * rem
         pos["notional_usd"] = float(pos["notional_usd"]) * rem
@@ -625,15 +686,16 @@ class MonitorAgent:
         pos["fees_usd"] = float(pos["fees_usd"]) - entry_fee_part
         pos["slippage_usd"] = float(pos.get("slippage_usd") or 0.0) - slip_part
         pos["funding_usd"] = float(pos.get("funding_usd") or 0.0) - fund_part
-        pos["partial_taken"] = 1
-        pos["trailing_active"] = 1
-        pos["stop_price"] = min(float(pos["stop_price"]), entry) if short else max(float(pos["stop_price"]), entry)
+        pos["partial_taken"] = int(stage) if stage is not None else 1
+        if protect_stop:
+            pos["trailing_active"] = 1
+            pos["stop_price"] = min(float(pos["stop_price"]), entry) if short else max(float(pos["stop_price"]), entry)
         self._persist_trail(pos)
         if pos.get("lane") == "meme":
             with self.db.connect() as conn:
-                ab_shadow.mirror_a_leg(conn, pos["id"], gross, total_fees, slip_part, net, False, px, "PARTIAL_2R")
+                ab_shadow.mirror_a_leg(conn, pos["id"], gross, total_fees, slip_part, net, False, px, reason)
         self.governor.record_daily_pnl(net)
-        self.db.log_event("monitor", "PARTIAL_TAKEN", f"{pos['symbol']} PARTIAL_2R {frac:.0%} @ {px:.6g} net=${net:+.2f} quote_source={quote_source}", symbol=pos["symbol"])
+        self.db.log_event("monitor", "PARTIAL_TAKEN", f"{pos['symbol']} {reason} {frac:.0%} @ {px:.6g} net=${net:+.2f} quote_source={quote_source}", symbol=pos["symbol"])
         try:
             tax.record_trade_tax(
                 self.db,
@@ -654,11 +716,11 @@ class MonitorAgent:
                 funding_usd=fund_part,
                 slippage_usd=slip_part,
                 net_pnl_usd=net,
-                note=f"PARTIAL_2R:{quote_source}",
+                note=f"{reason}:{quote_source}",
             )
         except Exception:
             pass
-        return {"side": str(pos.get("side") or "LONG").upper(), "position_id": pid, "symbol": pos["symbol"], "exit_reason": "PARTIAL_2R", "exit_price": px, "net_pnl_usd": net,
+        return {"side": str(pos.get("side") or "LONG").upper(), "position_id": pid, "symbol": pos["symbol"], "exit_reason": reason, "exit_price": px, "net_pnl_usd": net,
                 "partial": True, "remaining_qty": pos["qty"], "new_stop": pos["stop_price"],
                 "fraction": frac, "lane": pos["lane"], "quote_source": quote_source}
 

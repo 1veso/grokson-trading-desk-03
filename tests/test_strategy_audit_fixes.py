@@ -26,6 +26,8 @@ class TestStrategyAuditFixes(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = DeskDB(Path(self.tmp.name) / "t.db")
         self.s = load_settings(DESK_ROOT / "settings.yaml")
+        self.s["perp_exit"] = dict(self.s["perp_exit"])
+        self.s["perp_exit"]["scale_out_enabled"] = False  # exit-mechanics tests; scale-out has its own tests
         self.gov = RiskGovernor(self.db, self.s, kill_file=Path(self.tmp.name) / "KILL")
         self.planner = PlannerAgent(self.db, self.gov, self.s)
         self.mon = MonitorAgent(self.db, self.gov, self.s)

@@ -423,7 +423,7 @@ def backfill_closed_positions(
         if rate is None:
             rate, src = get_usd_eur_rate(settings)
         exit_reason = str(r["exit_reason"] or "")
-        kind = "PARTIAL" if (exit_reason == "PARTIAL_2R" or pid.endswith("-P2R")) else "CLOSE"
+        kind = "PARTIAL" if (exit_reason.startswith("PARTIAL") or pid.endswith("-P2R") or pid.endswith("-P075") or pid.endswith("-P150")) else "CLOSE"
         closed_ts = float(r["closed_at"] or r["opened_at"] or time.time())
         record_trade_tax(
             db,

@@ -214,7 +214,39 @@ class TradingDeskDaemon:
         except Exception as exc:
             log.warning("KOLscan refresh error (non-fatal): %s", exc)
 
+    def _record_meme_entry_outcome(self, cand: Dict[str, Any], status: str, reason: str) -> None:
+        """Attach the real post-scout outcome (opened / skipped / blocked + reason) to the latest PASS
+        signal row of this meme, so the tape can show why a PASS did not become a trade."""
+        try:
+            mint = cand.get("mint")
+            sym = cand.get("symbol")
+            with self.db.connect() as conn:
+                if mint:
+                    row = conn.execute(
+                        "SELECT id, payload_json FROM signals WHERE lane='meme' AND status='PASS' AND mint=? ORDER BY id DESC LIMIT 1",
+                        (mint,),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT id, payload_json FROM signals WHERE lane='meme' AND status='PASS' AND symbol=? ORDER BY id DESC LIMIT 1",
+                        (sym,),
+                    ).fetchone()
+                if not row:
+                    return
+                try:
+                    payload = json.loads(row["payload_json"] or "{}")
+                except Exception:
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                payload["entry_outcome"] = {"status": status, "reason": str(reason), "ts": time.time()}
+                conn.execute("UPDATE signals SET payload_json=? WHERE id=?", (json.dumps(payload, default=str), row["id"]))
+        except Exception as exc:
+            log.warning("Meme entry outcome record skipped for %s: %s", cand.get("symbol"), exc)
+
     def _record_copy_outcome(self, cand: Dict[str, Any], status: str, reason: str) -> None:
+        if cand.get("lane", "meme") == "meme":
+            self._record_meme_entry_outcome(cand, status, reason)
         if not (cand.get("copy_signal") or int(cand.get("copy_signal_wallets") or 0) > 0):
             return
         mint = cand.get("mint")
@@ -404,6 +436,8 @@ class TradingDeskDaemon:
             from feeds import reset_rpc_stats
             reset_rpc_stats()
             self.db.set_meta("rpc_reset_requested", "0")
+        from feeds import probe_rpc_recovery
+        probe_rpc_recovery()
         self.gov.set_rpc_breaker(get_rpc_health()["high_error_rate"])
 
         # Memes use their own top 3, so neither lane can push the other out.
@@ -461,11 +495,30 @@ class TradingDeskDaemon:
                 self.poll_perp_exits()
             except Exception as exc:
                 log.warning("Live perp exit check failed, retrying: %s", exc)
+            try:
+                self._rpc_recover_tick()
+            except Exception as exc:
+                log.warning("Solana RPC recovery probe skipped: %s", exc)
             time.sleep(max(1.0, float((self.settings.get("perp_exit") or {}).get("live_poll_s", 2.0))))
+
+    def _rpc_recover_tick(self) -> None:
+        """Auto-recover the Solana RPC indicator: handle a HUD reset request and, while unhealthy,
+        probe with getSlot (throttled). Runs after the stop check so it never delays a stop."""
+        from feeds import probe_rpc_recovery, reset_rpc_stats
+        if self.db.get_meta("rpc_reset_requested", "0") == "1":
+            reset_rpc_stats()
+            self.db.set_meta("rpc_reset_requested", "0")
+        if self.db.get_meta("lane_paused_meme_rpc", "0") == "1":
+            probe_rpc_recovery(timeout=2.0)
+            self.gov.set_rpc_breaker(get_rpc_health()["high_error_rate"])
 
     def _execute_candidates(self, cands: List[Dict[str, Any]], by_coin: Dict[str, Any], books: Dict[str, Any], macro_info: Dict[str, Any]) -> int:
         """Run the best 3 candidates of one lane through the gates. Returns the number of positions opened."""
         top3 = self.scout.select_top_candidates(cands, top_k=3)
+        _picked = {id(c) for c in top3}
+        for c in cands:
+            if c.get("lane") == "meme" and c.get("passed") and id(c) not in _picked:
+                self._record_meme_entry_outcome(c, "SKIPPED", "not_in_top_3_this_cycle")
         executed = 0
         for cand in top3:
             sym = cand["symbol"]
@@ -474,6 +527,8 @@ class TradingDeskDaemon:
             pre_block = self.gov.can_open_symbol(sym, lane, cand.get("side") if lane == "perp" else None, mint=cand.get("mint") if lane == "meme" else None)
             if pre_block:
                 log.info("Pre-network guard skipped %s (%s): %s", sym, lane, pre_block)
+                if lane == "meme":
+                    self._record_meme_entry_outcome(cand, "SKIPPED", str(pre_block))
                 continue
             if lane == "perp":
                 ver = self.verifier.verify_perp(sym, by_coin)
@@ -726,7 +781,7 @@ class TradingDeskDaemon:
 
         if self.gov.is_killed():
             return 0
-        if self.db.get_meta("lane_paused_meme", "0") == "1" or self.db.get_meta("lane_paused_meme_rpc", "0") == "1":
+        if self.db.get_meta("lane_paused_meme", "0") == "1":
             return 0
 
         now = time.time()
@@ -774,7 +829,12 @@ class TradingDeskDaemon:
 
         executed = 0
         if fast_candidates:
-            for cand in self.scout.select_top_candidates(fast_candidates, top_k=2):
+            fast_top = self.scout.select_top_candidates(fast_candidates, top_k=2)
+            _fpicked = {id(c) for c in fast_top}
+            for c in fast_candidates:
+                if id(c) not in _fpicked:
+                    self._record_meme_entry_outcome(c, "SKIPPED", "not_in_top_2_fast_poll")
+            for cand in fast_top:
                 if self._execute_meme_candidate(cand):
                     executed += 1
         return executed

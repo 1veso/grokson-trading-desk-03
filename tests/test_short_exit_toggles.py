@@ -32,6 +32,8 @@ class TestShortExitToggles(unittest.TestCase):
         self.db.init_schema()
         self.db.set_meta("paper_equity", "10000.000000")
         self.base_settings = load_settings(DESK_ROOT / "settings.yaml")
+        self.base_settings["perp_exit"] = dict(self.base_settings["perp_exit"])
+        self.base_settings["perp_exit"]["scale_out_enabled"] = False  # breakeven rules tested in isolation
         self._jup_patch = mock.patch.object(feeds, "jupiter_sell_price", return_value=None)
         self._jup_patch.start()
 

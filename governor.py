@@ -241,7 +241,7 @@ class RiskGovernor:
     def set_rpc_breaker(self, high_err: bool) -> None:
         self.db.set_meta("lane_paused_meme_rpc", "1" if high_err else "0")
         if high_err:
-            self.db.log_event("governor", "CIRCUIT_BREAKER", "Breaker #8: High Solana RPC error rate -> meme lane paused", level="WARN")
+            self.db.log_event("governor", "CIRCUIT_BREAKER", "Breaker #8: High Solana RPC error rate (indicator only; meme entries continue)", level="WARN")
 
     def reset_rpc_breaker(self, source: str = "hud") -> bool:
         """Clear ONLY the meme-lane Solana RPC breaker (global breakers untouched) and ask the
@@ -347,8 +347,7 @@ class RiskGovernor:
             return "daily_loss_paused"
         if self.db.get_meta(f"lane_paused_{lane}", "0") == "1":
             return f"lane_paused_{lane}"
-        if lane == "meme" and self.db.get_meta("lane_paused_meme_rpc", "0") == "1":
-            return "meme_lane_paused_rpc"
+        # Solana RPC health is an indicator only: it never blocks meme entries (per-token safety checks still apply).
         now = time.time()
         with self.db.connect() as conn:
             open_row = conn.execute("SELECT id FROM positions WHERE symbol = ? AND status IN ('OPEN','UNPRICED')", (symbol,)).fetchone()
@@ -434,10 +433,6 @@ class RiskGovernor:
             reason = f"BLOCK: lane {lane} paused after 3 consecutive rejects (Breaker #2)"
             self._save_rejected(ticket, reason)
             return GovernorDecision(False, reason, f"lane_paused_{lane}", 3.0, 3.0)
-        if lane == "meme" and self.db.get_meta("lane_paused_meme_rpc", "0") == "1":
-            reason = "BLOCK: meme lane paused due to high RPC error rate (Breaker #8)"
-            self._save_rejected(ticket, reason)
-            return GovernorDecision(False, reason, "meme_rpc_errors", 1.0, 0.0)
         if self.db.get_meta("breaker_duplicate_order", "0") == "1":
             reason = "BLOCK: duplicate order stop active (Breaker #4)"
             self._save_rejected(ticket, reason)

@@ -89,6 +89,18 @@ def _normalize_fail_reason(reason: str) -> str:
     return head or reason[:32]
 
 
+def _signal_reason(s: sqlite3.Row, verdict: str, payload: Dict[str, Any]) -> str:
+    base = str(s["first_fail"] or ("ALL_GATES_PASSED" if verdict == "PASS" else "BLOCKED"))
+    outcome = payload.get("entry_outcome") if isinstance(payload, dict) else None
+    if verdict == "PASS" and str(s["lane"] or "") == "meme" and isinstance(outcome, dict) and outcome.get("status"):
+        st = str(outcome.get("status")).upper()
+        why = str(outcome.get("reason") or "")
+        if st == "EXECUTED":
+            return f"{base} -> OPENED"
+        return f"{base} -> NOT OPENED: {why or st}"
+    return base
+
+
 def _format_signal_row(s: sqlite3.Row) -> Dict[str, Any]:
     st = str(s["status"] or "NEAR_MISS").upper()
     verdict = "PASS" if st == "PASS" else "BLOCK"
@@ -115,7 +127,7 @@ def _format_signal_row(s: sqlite3.Row) -> Dict[str, Any]:
         "trigger_tag": payload.get("trigger_tag"),
         "copy_tag": payload.get("copy_tag"),
         "copy_signal_wallets": int(payload.get("copy_signal_wallets") or 0),
-        "reason": str(s["first_fail"] or ("ALL_GATES_PASSED" if verdict == "PASS" else "BLOCKED")),
+        "reason": _signal_reason(s, verdict, payload),
     }
 
 
@@ -736,7 +748,7 @@ def build_live_state() -> Dict[str, Any]:
     lanes_paused = {
         "perp": meta.get("lane_paused_perp", "0") == "1",
         "spot": meta.get("lane_paused_spot", "0") == "1",
-        "meme": meta.get("lane_paused_meme", "0") == "1" or meta.get("lane_paused_meme_rpc", "0") == "1",
+        "meme": meta.get("lane_paused_meme", "0") == "1",
     }
 
     circuit_breakers = [

@@ -4,7 +4,7 @@ import os
 
 import email.utils
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
@@ -35,25 +35,73 @@ def _to_timeout(t: float) -> Tuple[float, float]:
 
 
 _RPC_STATS = {"calls": 0, "errors": 0, "consecutive_errors": 0}
+# Health is judged on RECENT calls only (last _RPC_WINDOW_N calls within _RPC_WINDOW_S), so old
+# errors can never keep the indicator tripped.
+_RPC_WINDOW_N = 20
+_RPC_WINDOW_S = 600.0
+_RPC_RECENT: List[Tuple[float, bool]] = []  # (ts, ok)
+_RPC_PROBE = {"last_ts": 0.0}
+
+
+def _rpc_note(ok: bool) -> None:
+    _RPC_STATS["calls"] += 1
+    if ok:
+        _RPC_STATS["consecutive_errors"] = 0
+    else:
+        _RPC_STATS["errors"] += 1
+        _RPC_STATS["consecutive_errors"] += 1
+    _RPC_RECENT.append((time.time(), bool(ok)))
+    del _RPC_RECENT[:-_RPC_WINDOW_N]
 
 
 def reset_rpc_stats() -> None:
     _RPC_STATS["calls"] = 0
     _RPC_STATS["errors"] = 0
     _RPC_STATS["consecutive_errors"] = 0
+    _RPC_RECENT.clear()
 
 
 def get_rpc_health() -> Dict[str, Any]:
-    calls = _RPC_STATS["calls"]
-    errs = _RPC_STATS["errors"]
+    cutoff = time.time() - _RPC_WINDOW_S
+    recent = [ok for ts, ok in _RPC_RECENT[-_RPC_WINDOW_N:] if ts >= cutoff]
+    calls = len(recent)
+    errs = sum(1 for ok in recent if not ok)
+    consec = 0
+    for ok in reversed(recent):
+        if ok:
+            break
+        consec += 1
     rate = (errs / calls) if calls > 0 else 0.0
     return {
         "calls": calls,
         "errors": errs,
-        "consecutive_errors": _RPC_STATS["consecutive_errors"],
+        "consecutive_errors": consec,
         "error_rate": round(rate, 4),
-        "high_error_rate": _RPC_STATS["consecutive_errors"] >= 3 or (calls >= 6 and rate >= 0.5),
+        "lifetime_calls": _RPC_STATS["calls"],
+        "lifetime_errors": _RPC_STATS["errors"],
+        "high_error_rate": consec >= 3 or (calls >= 6 and rate >= 0.5),
     }
+
+
+def probe_rpc_recovery(min_interval_s: float = 15.0, timeout: float = 4.0) -> Optional[bool]:
+    """While RPC health is bad, send a lightweight getSlot. A normal answer clears the recent
+    window so the indicator recovers without anyone pressing reset. Returns True/False for a probe
+    result, None when no probe was needed or it was throttled. Never raises."""
+    if not get_rpc_health()["high_error_rate"]:
+        return None
+    now = time.time()
+    if now - float(_RPC_PROBE["last_ts"]) < float(min_interval_s):
+        return None
+    _RPC_PROBE["last_ts"] = now
+    try:
+        solana_get_slot(timeout=timeout)
+    except Exception:
+        return False
+    if get_rpc_health()["high_error_rate"]:
+        # The probe itself answered normally: forget the older failures in the recent window.
+        _RPC_RECENT.clear()
+        _RPC_STATS["consecutive_errors"] = 0
+    return True
 
 
 def check_clock_drift_s(timeout: float = 6.0) -> float:
@@ -290,18 +338,16 @@ def solana_get_mint_info(mint: str, rpc_url: str = SOLANA_RPC_URL, timeout: floa
         "method": "getAccountInfo",
         "params": [mint, {"encoding": "jsonParsed"}],
     }
-    _RPC_STATS["calls"] += 1
     try:
         resp = SESSION.post(rpc_url, json=payload, timeout=_to_timeout(timeout))
         resp.raise_for_status()
         data = resp.json()
         if "error" in data:
             raise RuntimeError(str(data["error"]))
-        _RPC_STATS["consecutive_errors"] = 0
     except Exception:
-        _RPC_STATS["errors"] += 1
-        _RPC_STATS["consecutive_errors"] += 1
+        _rpc_note(False)
         raise
+    _rpc_note(True)
 
     val = (data.get("result") or {}).get("value")
     if not val:
@@ -500,19 +546,17 @@ def rugcheck_report(mint: str, timeout: float = 12.0) -> Dict[str, Any]:
 
 
 def _solana_rpc(method: str, params: list, rpc_url: str = SOLANA_RPC_URL, timeout: float = 12.0) -> Any:
-    _RPC_STATS["calls"] += 1
     try:
         resp = SESSION.post(rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=_to_timeout(timeout))
         resp.raise_for_status()
         d = resp.json()
         if "error" in d:
             raise RuntimeError(f"{method}: {d['error']}")
-        _RPC_STATS["consecutive_errors"] = 0
-        return d["result"]
     except Exception:
-        _RPC_STATS["errors"] += 1
-        _RPC_STATS["consecutive_errors"] += 1
+        _rpc_note(False)
         raise
+    _rpc_note(True)
+    return d["result"]
 
 
 

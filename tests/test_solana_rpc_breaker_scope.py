@@ -19,12 +19,13 @@ class SolanaRpcBreakerScope(unittest.TestCase):
         self.gov.set_rpc_breaker(True)
 
     def test_meme_blocked_perp_allowed(self):
-        self.assertEqual(self.gov.can_open_symbol("BONK", "meme", mint="m1"), "meme_lane_paused_rpc")
+        # RPC health is an indicator only: meme entries are never paused by it.
+        self.assertIsNone(self.gov.can_open_symbol("BONK", "meme", mint="m1"))
         self.assertIsNone(self.gov.can_open_symbol("BTC", "perp", "LONG"))
         d = self.gov.reserve_ticket(_make_ticket("p1", "BTC", "perp", 0.005))
         self.assertTrue(d.approved, getattr(d, "reason", d))
         m = self.gov.reserve_ticket(_make_ticket("m1", "BONK", "meme", 0.005))
-        self.assertFalse(m.approved)
+        self.assertTrue(m.approved, getattr(m, "reason", m))
 
     def test_reset_clears(self):
         self.assertTrue(self.gov.reset_rpc_breaker("test"))

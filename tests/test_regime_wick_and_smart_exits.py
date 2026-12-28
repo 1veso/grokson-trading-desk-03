@@ -21,6 +21,7 @@ from agents.monitor import MonitorAgent
 
 BASE = load_settings(HERE / "settings.yaml")
 BASE["scout"]["perp_allow_shorts"] = True  # short-side filter tests need shorts enabled explicitly
+BASE["perp_exit"]["scale_out_enabled"] = False  # exit rules tested in isolation; scale-out has its own tests
 ENTRY, RISK = 100.0, 2.0
 
 
