@@ -7,7 +7,11 @@ import config, settings, ledger, book, report, desk, util   # noqa: E402
 
 _orig = (book.watcher_running, desk._lock_held, desk._alive)
 import readmodel as rm      # noqa: E402  (installs read-only lock shims at import)
-import server               # noqa: E402
+# Load dashboard/server.py by path: readmodel puts the desk root first on sys.path, so a plain
+# `import server` would bind the live HUD server (server.py), which has no serve().
+import importlib.util       # noqa: E402
+_spec = importlib.util.spec_from_file_location("dashboard_server", os.path.join(HERE, "dashboard", "server.py"))
+server = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(server)
 book.watcher_running, desk._lock_held, desk._alive = _orig   # keep other test modules unaffected
 
 REAL_DB = os.path.join(HERE, "desk.db")
