@@ -158,10 +158,11 @@ class TelegramController:
         tz = ZoneInfo("Europe/Berlin")
         with self.db.connect() as conn:
             rows = conn.execute(
-                "SELECT symbol, side, lane, status, entry_price, exit_price, notional_usd, gross_pnl_usd, fees_usd, slippage_usd, net_pnl_usd, exit_reason, opened_at, closed_at, stop_price, target_price, bars_held, max_bars "
+                "SELECT id, symbol, side, lane, status, entry_price, exit_price, qty, notional_usd, risk_usd, gross_pnl_usd, fees_usd, slippage_usd, net_pnl_usd, exit_reason, opened_at, closed_at, stop_price, target_price, bars_held, max_bars "
                 "FROM positions ORDER BY opened_at ASC"
             ).fetchall()
-        closed = [r for r in rows if r["status"] == "CLOSED"]
+        from agents.reporter import group_closed_positions
+        closed = group_closed_positions([r for r in rows if r["status"] == "CLOSED"])  # one position = one trade
         opened = [r for r in rows if r["status"] == "OPEN"]
         eq = self.governor.get_equity()
         mode = self.governor.settings.get("mode", "PAPER")

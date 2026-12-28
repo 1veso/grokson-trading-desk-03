@@ -8,6 +8,56 @@ from db import DeskDB, load_settings
 from governor import RiskGovernor
 
 
+LEG_SUFFIXES = ("-P075", "-P150", "-P2R")
+
+
+def parent_position_id(pid: Any) -> str:
+    """Leg rows are stored as <position_id>-P075 / -P150 / -P2R; the rest keeps the position id."""
+    pid = str(pid or "")
+    for suf in LEG_SUFFIXES:
+        if pid.endswith(suf):
+            return pid[: -len(suf)]
+    return pid
+
+
+def group_closed_positions(rows: List[Any]) -> List[Dict[str, Any]]:
+    """One record per fully closed position: all legs (P075, P150, P2R, rest) added together.
+    risk_usd is the ORIGINAL risk (sum of the leg risks, which are split proportionally to size).
+    Legs of a position whose rest is still open are not a finished trade and are left out.
+    Input rows are CLOSED position rows; output is ordered by the position's final close time."""
+    rows = [dict(r) for r in rows]
+    closed_ids = {str(r.get("id")) for r in rows}
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        pid = parent_position_id(r.get("id"))
+        if pid not in closed_ids:
+            continue
+        groups.setdefault(pid, []).append(r)
+    out: List[Dict[str, Any]] = []
+    for pid, legs in groups.items():
+        base = dict(next((l for l in legs if str(l.get("id")) == pid), legs[0]))
+        qty = sum(float(l.get("qty") or 0.0) for l in legs)
+        if len(legs) > 1:
+            for k in ("qty", "notional_usd", "risk_usd", "gross_pnl_usd", "fees_usd", "funding_usd", "slippage_usd", "net_pnl_usd"):
+                if k in base or any(k in l for l in legs):
+                    base[k] = sum(float(l.get(k) or 0.0) for l in legs)
+            if qty > 0 and any(l.get("exit_price") is not None for l in legs):
+                base["exit_price"] = sum(float(l.get("exit_price") or 0.0) * float(l.get("qty") or 0.0) for l in legs) / qty
+            legs_sorted = sorted(legs, key=lambda l: float(l.get("closed_at") or 0.0))
+            base["closed_at"] = float(legs_sorted[-1].get("closed_at") or 0.0)
+            reasons: List[str] = []
+            for l in legs_sorted:
+                rs = str(l.get("exit_reason") or "CLOSED")
+                if rs not in reasons:
+                    reasons.append(rs)
+            base["exit_reason"] = "+".join(reasons)
+        base["id"] = pid
+        base["legs"] = len(legs)
+        out.append(base)
+    out.sort(key=lambda g: float(g.get("closed_at") or 0.0))
+    return out
+
+
 class ReporterAgent:
     def __init__(self, db: DeskDB, governor: RiskGovernor, settings: Optional[Dict[str, Any]] = None):
         self.db = db
@@ -17,6 +67,7 @@ class ReporterAgent:
     def pnl_attribution(self) -> Dict[str, Any]:
         with self.db.connect() as conn:
             rows = conn.execute("SELECT * FROM positions WHERE status = 'CLOSED'").fetchall()
+        rows = group_closed_positions(rows)  # one position = one trade, all legs added up
         by_lane: Dict[str, Dict[str, float]] = {}
         totals = {"trades": 0, "wins": 0, "gross_usd": 0.0, "fees_usd": 0.0, "funding_usd": 0.0, "slippage_usd": 0.0, "net_usd": 0.0, "sum_r": 0.0}
         for r in rows:

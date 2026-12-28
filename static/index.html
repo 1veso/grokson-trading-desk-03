@@ -4528,6 +4528,7 @@
               <span class="lbl-entry">ENTRY ${fmtPx(p.entry_price)}</span>
               <span class="lbl-target">${targetLabel} ${fmtPx(p.target_price)} (${rMult >= 0 ? "+" : ""}${rMult.toFixed(2)}R)</span>
             </div>
+            ${Array.isArray(p.scale_out_levels) && p.scale_out_levels.length ? `<div class="pos-scale" style="display:flex; gap:10px; flex-wrap:wrap; font-size:9.5px; margin-top:4px; color:var(--text-muted);">` + p.scale_out_levels.map(lv => `<span>+${Number(lv.r).toFixed(2)}R <b>${fmtPx(lv.price)}</b> <b style="color:var(--${lv.sold ? "cyan" : "text-muted"});">${lv.sold ? "SOLD" : "OPEN"}</b></span>`).join("") + `</div>` : ""}
             <div class="pos-actions">${closeBtnHtml(p.id)}</div>
           </div>`;
       }).join("");

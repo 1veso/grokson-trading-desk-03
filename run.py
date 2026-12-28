@@ -495,6 +495,11 @@ class TradingDeskDaemon:
                 self.poll_perp_exits()
             except Exception as exc:
                 log.warning("Live perp exit check failed, retrying: %s", exc)
+            time.sleep(max(1.0, float((self.settings.get("perp_exit") or {}).get("live_poll_s", 2.0))))
+
+    def _rpc_recover_loop(self) -> None:
+        """Own thread for the Solana recovery probe, so a slow RPC call never delays a perp stop check."""
+        while _RUNNING:
             try:
                 self._rpc_recover_tick()
             except Exception as exc:
@@ -921,6 +926,7 @@ class TradingDeskDaemon:
     def run_forever(self) -> None:
         self.startup_rebuild()
         threading.Thread(target=self._perp_exit_loop, name="perp-exits", daemon=True).start()
+        threading.Thread(target=self._rpc_recover_loop, name="rpc-recovery", daemon=True).start()
         # Run first scan immediately so live telemetry populates right away
         try:
             self.run_5m_cycle()

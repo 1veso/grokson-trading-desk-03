@@ -19,7 +19,7 @@ from db import DATA_DIR, DESK_ROOT, KILL_FILE, DeskDB, apply_strategy_overrides,
 DB_PATH = DATA_DIR / "desk.db"
 from governor import RiskGovernor
 from agents.monitor import MonitorAgent
-from agents.reporter import ReporterAgent
+from agents.reporter import ReporterAgent, group_closed_positions
 from controls import ManualCloseError, build_go_live_guard, build_strategy_config, get_strategy_presets_list, handle_control_go_live, handle_control_lift_daily_loss, handle_control_pause, handle_control_strategy, manual_close_position
 from payouts import execute_payout, get_payout_status
 import tax
@@ -276,6 +276,26 @@ def compute_position_leverage(
     }
 
 
+def _perp_scale_levels(r: Any, side: str, entry_px: float, r_unit: float, settings: Dict[str, Any], closed_leg_ids: set) -> Dict[str, Any]:
+    """Scale-out levels (+0.75R, +1.5R) for an open perp and whether each leg is already sold."""
+    pe = settings.get("perp_exit") or {}
+    if not bool(pe.get("scale_out_enabled", False)) or r_unit <= 0:
+        return {}
+    sgn = -1.0 if side == "SHORT" else 1.0
+    levels = []
+    for lvl_r, frac, suffix in (
+        (float(pe.get("scale_out_1_r", 0.75)), float(pe.get("scale_out_1_fraction", 0.30)), "P075"),
+        (float(pe.get("scale_out_2_r", 1.5)), float(pe.get("scale_out_2_fraction", 0.50)), "P150"),
+    ):
+        levels.append({
+            "r": lvl_r,
+            "fraction": frac,
+            "price": round(entry_px + sgn * lvl_r * r_unit, 6),
+            "sold": f"{r['id']}-{suffix}" in closed_leg_ids,
+        })
+    return {"scale_out_levels": levels}
+
+
 def compute_promotion_check(closed_rows: List[Any]) -> Dict[str, Any]:
     """Paper Week promotion robustness check: drop-best-3 winners and 2x slippage stress test."""
     net_pnls = [float(r["net_pnl_usd"] or 0.0) for r in closed_rows]
@@ -474,6 +494,7 @@ def build_live_state() -> Dict[str, Any]:
         except Exception:
             return {"copy_tag": None, "copy_signal_wallets": 0}
 
+    closed_leg_ids = {str(cr["id"]) for cr in closed_rows}
     for r in pos_rows:
         sym = str(r["symbol"] or "").upper()
         clean_sym = sym.replace("-PERP", "").replace("-USD", "")
@@ -569,6 +590,7 @@ def build_live_state() -> Dict[str, Any]:
             ),
             "status": pos_status,
             "stop_status": stop_status,
+            **(_perp_scale_levels(r, side, entry_px, r_unit, settings, closed_leg_ids) if is_perp else {}),
             "opened_at": float(r["opened_at"] or 0.0),
             **_safe_copy_meta(r["wallet_snap_json"] if "wallet_snap_json" in r.keys() else ""),
         })
@@ -612,7 +634,8 @@ def build_live_state() -> Dict[str, Any]:
         "open_risk_pct": round(total_open_risk_pct * 100.0, 2),
         "perp_tape": perp_tape,
     }
-    promotion_check = compute_promotion_check(closed_rows)
+    closed_trades = group_closed_positions(closed_rows)  # one position = one trade, all legs added up
+    promotion_check = compute_promotion_check(closed_trades)
     try:
         monitor_telemetry = json.loads(meta.get("monitor_telemetry_json") or "{}") if meta.get("monitor_telemetry_json") else {}
     except Exception:
@@ -639,7 +662,7 @@ def build_live_state() -> Dict[str, Any]:
     daily_pnl_pct = round((daily_pnl / start_equity) * 100.0, 4) if start_equity > 0 else 0.0
 
     recent_closed_trades: List[Dict[str, Any]] = []
-    for cr in reversed(closed_rows[-20:]):
+    for cr in reversed(closed_trades[-20:]):
         r_unit_c = float(cr["r_unit"] or 0.0)
         entry_c = float(cr["entry_price"] or 0.0)
         exit_c = float(cr["exit_price"] or entry_c)
@@ -853,7 +876,7 @@ def build_live_state() -> Dict[str, Any]:
         "total_applied_leverage": total_applied_leverage,
         "monitor_telemetry": monitor_telemetry,
         "promotion_check": promotion_check,
-        "closed_trades_count": len(closed_rows),
+        "closed_trades_count": len(closed_trades),
         "agents": agents,
         "recent_signals": recent_signals,
         "block_reasons": block_reasons,

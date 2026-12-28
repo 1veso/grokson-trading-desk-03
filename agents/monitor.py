@@ -44,6 +44,11 @@ class MonitorAgent:
         self._meme_partial_evt: Optional[Dict[str, Any]] = None
         self._liq_drop_strikes: Dict[str, int] = {}
         self._jupiter_sell_quote_fn = jupiter_sell_price
+        # Scale-out only reacts to prices observed by this version. Peaks stored in peak_price before
+        # this process started are never used; the post-start peak per position is kept in meta so a
+        # restart of this version does not forget a level it already saw.
+        self._scale_started_at = time.time()
+        self._scale_peaks: Dict[str, float] = self._load_scale_peaks()
         with self.db.connect() as conn:
             ab_shadow.ensure_schema(conn)
         self.rebuild_state()
@@ -69,6 +74,32 @@ class MonitorAgent:
         self.db.log_event("monitor", "STATE_REBUILT", f"Rebuilt {len(self.active_positions)} open positions with stops intact")
         self.db.heartbeat("monitor", "OK", f"Tracking {len(self.active_positions)} open positions")
         return self.active_positions
+
+    def _load_scale_peaks(self) -> Dict[str, float]:
+        try:
+            raw = json.loads(self.db.get_meta("perp_scale_peaks_json", "") or "{}")
+            return {str(k): float(v) for k, v in raw.items()}
+        except Exception:
+            return {}
+
+    def _save_scale_peaks(self) -> None:
+        live = {pid: self._scale_peaks[pid] for pid in self.active_positions if pid in self._scale_peaks}
+        self._scale_peaks = live
+        self.db.set_meta("perp_scale_peaks_json", json.dumps(live))
+
+    def _scale_peak_r(self, pos: Dict[str, Any], observed: Optional[float], entry: float, R: float, sgn: float, better) -> Optional[float]:
+        """Best favorable price seen for this position since this version started, in R. None if nothing seen yet."""
+        pid = str(pos["id"])
+        prev = self._scale_peaks.get(pid)
+        if observed is not None:
+            cur = float(observed) if prev is None else better(float(prev), float(observed))
+            if prev is None or cur != prev:
+                self._scale_peaks[pid] = cur
+                self._save_scale_peaks()
+            prev = cur
+        if prev is None or R <= 0:
+            return None
+        return (sgn * (float(prev) - entry) / R) + 1e-9
 
     def _load_applied_bars(self) -> Dict[str, int]:
         try:
@@ -167,8 +198,12 @@ class MonitorAgent:
                         o = float(bar.get("o") or gap_stop)
                         exit_reason, exit_px = "STOP", (max(gap_stop, o) if is_short else min(gap_stop, o))
                 if run_stop_step:
+                    # A bar that began before this version started may hold older prices: not a scale-out observation.
+                    bar_t = bar.get("t")
+                    scale_observed = bar_t is None or float(bar_t) / 1000.0 >= self._scale_started_at
                     exit_reason, exit_px, partial_evt = self._perp_step(
-                        pos, float(bar["h"]), float(bar["l"]), float(bar["o"]) if bar.get("o") else None
+                        pos, float(bar["h"]), float(bar["l"]), float(bar["o"]) if bar.get("o") else None,
+                        scale_observed=scale_observed,
                     )
                 if partial_evt:
                     closed_events.extend(partial_evt if isinstance(partial_evt, list) else [partial_evt])
@@ -483,7 +518,8 @@ class MonitorAgent:
             return ("TRAILING_STOP" if pos["trailing_active"] else "STOP"), float(pos["stop_price"])
         return None, None
 
-    def _perp_step(self, pos: Dict[str, Any], hi: float, lo: float, open_px: Optional[float] = None):
+    def _perp_step(self, pos: Dict[str, Any], hi: float, lo: float, open_px: Optional[float] = None,
+                   scale_observed: bool = True):
         """Perp stepped runner: +1R stop->BE+offset; +1.4R trail 0.55R; +2R partial & trail 0.45R; +3R trail 0.35R. LONG & SHORT."""
         if pos.get("initial_stop_price") is None:
             pos["initial_stop_price"] = float(pos["stop_price"])
@@ -534,7 +570,8 @@ class MonitorAgent:
             if was_loss_side and new_stop != stop:
                 self.db.log_event("monitor", "BREAKEVEN_RATCHET", f"{pos['symbol']} {'SHORT' if short else 'LONG'} +{cfg['breakeven_r']}R -> stop to {be_label} {be_px:.6g}", symbol=pos["symbol"])
         if cfg["scale_out_enabled"] and not cfg["partial_fraction"] > 0:
-            partial_evt = self._perp_scale_out(pos, cfg, peak_r, entry, R, sgn) or None
+            scale_r = self._scale_peak_r(pos, favorable if scale_observed else None, entry, R, sgn, better)
+            partial_evt = (self._perp_scale_out(pos, cfg, scale_r, entry, R, sgn) or None) if scale_r is not None else None
             if partial_evt:
                 pos["peak_price"] = better(float(pos.get("peak_price") or peak), peak)
                 peak = pos["peak_price"]
