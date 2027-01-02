@@ -684,7 +684,7 @@ class TradingDeskDaemon:
             self._record_copy_outcome(cand, "BLOCKED", f"cost_gate:{cg.get('reason') or 'failed'}")
             return False
         jup_buy_px = cg.get("implied_buy_price")
-        if not jup_buy_px or float(jup_buy_px) <= 0.0 or close_px <= 0.0 or not (0.5 <= (close_px / float(jup_buy_px)) <= 2.0):
+        if not jup_buy_px or float(jup_buy_px) <= 0.0 or close_px <= 0.0 or not ((1.0 / 1.2) <= (close_px / float(jup_buy_px)) <= 1.2):
             ratio_str = f"{(close_px / float(jup_buy_px)):.4g}x" if (jup_buy_px and float(jup_buy_px) > 0.0) else "n/a"
             reason = f"price_decimal_mismatch:dex={close_px:.8g},jup={jup_buy_px},ratio={ratio_str}"
             log.warning("Meme entry blocked %s (%s): %s", sym, mint[:8], reason)
@@ -693,10 +693,12 @@ class TradingDeskDaemon:
             return False
         snap["entry_dex_price"] = close_px
         snap["entry_jup_price"] = float(jup_buy_px)
-        # Paper-fill at the executable Jupiter price when it is worse than the DexScreener mark; size risk on it too.
-        entry_fill_px = max(close_px, float(jup_buy_px))
+        # Jupiter decides the meme entry price (never DexScreener).
+        entry_fill_px = float(jup_buy_px)
+        meme_stop_pct = float((self.settings.get("scout") or {}).get("meme_stop_pct", 0.06))
+        sig_low_eff = min(float(cand["signal_low"]), entry_fill_px * (1.0 - meme_stop_pct))
         tkt = self.planner.build_ticket(
-            sym, "meme", cand["close_price"], max(cand["close_price"] * 1.003, entry_fill_px), cand["signal_low"],
+            sym, "meme", entry_fill_px, entry_fill_px * 1.003, sig_low_eff,
             cand["bar_ts"], cg["total_cycle_bp"], self.rule_hash, breakout_level=cand["breakout_high"]
         )
         tkt["mint"] = mint
@@ -862,8 +864,6 @@ class TradingDeskDaemon:
                 dev_bal = solana_wallet_balance(snap["creator"], mint) if snap.get("creator") else None
                 h0 = snap.get("holders0") or {}
                 h_now = solana_multi_balances(list(h0.keys())) if h0 else None
-                if px > 0:
-                    self._meme_marks[p["id"]] = {"px": px, "ts": time.time()}
                 evt = self.monitor.check_meme_tripwires(p["id"], px, liq, dev_bal, h_now)
                 if evt:
                     log.warning("MEME TRIPWIRE FIRED: %s", evt)
@@ -873,6 +873,9 @@ class TradingDeskDaemon:
                     if evt:
                         log.info("MEME EXIT: %s", evt)
                         self._notify_meme_evt(evt)
+                mark_info = self.monitor.get_meme_mark(p["id"])
+                if mark_info:
+                    self._meme_marks[p["id"]] = mark_info
             except Exception as exc:
                 log.warning("Meme tripwire poll skipped for %s: %s", p["symbol"], exc)
         self._meme_marks = {k: v for k, v in self._meme_marks.items() if k in self.monitor.active_positions}

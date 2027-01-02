@@ -148,10 +148,13 @@ class TestMemeExitTuning(unittest.TestCase):
 
     def test_meme_runner_tightens_to_14pct_above_4r(self):
         _open_meme_pos(self.db, self.mon, "M_TIGHT", entry=1.00, stop=0.94, qty=1000.0)
-        # Peak 1.30 = +5.0R (>= 4.0R tight_trail_r) -> 14% tight trail: stop = 1.30 * 0.86 = 1.118
-        evt = self.mon.check_meme_price("M_TIGHT", 1.30)
+        # Step within 25% per tick (unconfirmed >25% DexScreener jumps require Jupiter)
+        evt = self.mon.check_meme_price("M_TIGHT", 1.18)
         self.assertIsNotNone(evt)
         self.assertTrue(evt.get("partial"))
+        # Peak 1.30 = +5.0R (>= 4.0R tight_trail_r) -> 14% tight trail: stop = 1.30 * 0.86 = 1.118
+        evt2 = self.mon.check_meme_price("M_TIGHT", 1.30)
+        self.assertIsNone(evt2)
         p = self.mon.active_positions["M_TIGHT"]
         self.assertAlmostEqual(float(p["stop_price"]), 1.30 * 0.86, places=6)
 

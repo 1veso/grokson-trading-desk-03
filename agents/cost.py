@@ -152,7 +152,7 @@ class CostGateAgent:
                 passed, reason = False, "price_decimal_mismatch:no_implied_buy_price"
             else:
                 ratio = exp_px / float(implied_buy_px)
-                if ratio < 0.5 or ratio > 2.0:
+                if ratio < (1.0 / 1.2) or ratio > 1.2:
                     passed, reason = (
                         False,
                         f"price_decimal_mismatch:dex={exp_px:.8g},jup={float(implied_buy_px):.8g},ratio={ratio:.4g}x",

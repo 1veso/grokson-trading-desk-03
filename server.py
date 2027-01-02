@@ -507,13 +507,19 @@ def build_live_state() -> Dict[str, Any]:
         pos_status = str(r["status"] or "OPEN").upper()
         # Hyperliquid perp mids apply ONLY to perp-lane positions; a Solana meme
         # sharing a ticker (WIF, PUMP, ...) must never be marked at the perp price.
+        price_status = ""
         if str(r["lane"] or "").lower() == "perp":
             mark_px = mids.get(clean_sym, mids.get(sym, entry_px))
             is_live_mark = (clean_sym in mids) or (sym in mids)
         else:
             mm = meme_marks.get(r["id"]) or {}
-            is_live_mark = float(mm.get("px") or 0.0) > 0 and time.time() - float(mm.get("ts") or 0.0) < 60.0
-            mark_px = float(mm["px"]) if is_live_mark else entry_px
+            price_status = str(mm.get("price_status") or "")
+            is_live_mark = (
+                not price_status
+                and float(mm.get("px") or 0.0) > 0
+                and time.time() - float(mm.get("ts") or 0.0) < 60.0
+            )
+            mark_px = float(mm["px"]) if float(mm.get("px") or 0.0) > 0 else entry_px
 
         if side == "SHORT":
             unrl = (entry_px - mark_px) * qty
@@ -554,6 +560,7 @@ def build_live_state() -> Dict[str, Any]:
             "entry_price": round(entry_px, 6),
             "mark_price": round(mark_px, 6),
             "mark_live": is_live_mark,
+            "price_status": price_status,
             "stop_price": round(stop_px, 6),
             "target_price": round(target_px, 6),
             "peak_price": (round(float(r["peak_price"]), 8) if ("peak_price" in r.keys() and r["peak_price"] is not None) else None),

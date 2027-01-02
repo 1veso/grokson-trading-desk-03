@@ -163,19 +163,17 @@ class TestBugfixesAndLeverage(unittest.TestCase):
             "qty": 100.0,
             "wallet_snap_json": json.dumps({"mint": "MintJup111111111111111111111111111111111", "decimals": 6}),
         }
-        # Too low (< 0.25x fallback=1.0 -> 0.20) -> fallback
+        # Jupiter decides the meme sale price; never discard a Jupiter quote because DexScreener disagrees
         mon._jupiter_sell_quote_fn = lambda m, q, decimals=6, timeout=3.5: {"price": 0.20}
         px_low, src_low = mon._resolve_meme_paper_exit_price(pos, 1.0, reason="STOP")
-        self.assertEqual(src_low, "dexscreener_fallback")
-        self.assertAlmostEqual(px_low, 1.0, places=6)
+        self.assertEqual(src_low, "jupiter_live")
+        self.assertAlmostEqual(px_low, 0.20, places=6)
 
-        # Too high (> 3.0x fallback=1.0 -> 3.50) -> fallback
         mon._jupiter_sell_quote_fn = lambda m, q, decimals=6, timeout=3.5: {"price": 3.50}
         px_hi, src_hi = mon._resolve_meme_paper_exit_price(pos, 1.0, reason="STOP")
-        self.assertEqual(src_hi, "dexscreener_fallback")
-        self.assertAlmostEqual(px_hi, 1.0, places=6)
+        self.assertEqual(src_hi, "jupiter_live")
+        self.assertAlmostEqual(px_hi, 3.50, places=6)
 
-        # Within [0.25x, 3.0x] -> jupiter_live
         mon._jupiter_sell_quote_fn = lambda m, q, decimals=6, timeout=3.5: {"price": 0.92}
         px_ok, src_ok = mon._resolve_meme_paper_exit_price(pos, 1.0, reason="STOP")
         self.assertEqual(src_ok, "jupiter_live")

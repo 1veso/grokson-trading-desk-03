@@ -49,7 +49,7 @@ ok(A_sp>C_sp,f"a SMALL PUMP: A ${A_sp:+.2f} beats C ${C_sp:+.2f}")
 ok(abs((gov.get_daily_pnl()-dp0)-a_total('SP'))<1e-6,'a equity moved by A only (no double count, C not in governor)')
 # --- (b1) monster 5x clean run
 openpos('MX','meme','LONG',1.0,0.9,1.2,100)
-for px in (1.1,1.2,1.5,2.0,3.0,4.0,5.0): mon.check_meme_price('MX',px)
+for px in (1.1,1.2,1.5,1.8,2.2,2.7,3.3,4.0,4.8,5.0): mon.check_meme_price('MX',px)
 p=mon.active_positions['MX']; ok(abs(p['stop_price']-4.5)<1e-9 and abs(ab('MX','C')['stop_price']-4.5)<1e-9,'b1 both tight 10% trail -> stop 4.5 at 5x')
 mon.check_meme_price('MX',4.4)
 A_mx,C_mx=ab('MX','A')['net_pnl_usd'],ab('MX','C')['net_pnl_usd']
@@ -64,7 +64,7 @@ mon2=MonitorAgent(db,gov,st)
 orph=[r['source_position_id'] for r in mon2.ab_open_orphans()]
 ok('SH' in orph and ab('SH','C')['peak_price']==1.35,'c reload: open shadow C survives restart with peak/stop intact')
 dp1=gov.get_daily_pnl()
-for px in (2.0,3.5,5.0,4.6): mon2.ab_tick('SH',px,px,px)
+for px in (1.2,1.5,1.85,2.3,2.85,3.5,4.3,5.0,4.6): mon2.ab_tick('SH',px,px,px)
 ok(ab('SH','C')['status']=='OPEN','c reloaded tracker keeps polling (still open at 4.6)')
 mon2.ab_tick('SH',4.4,4.4,4.4)
 A_sh,C_sh=ab('SH','A')['net_pnl_usd'],ab('SH','C')['net_pnl_usd']

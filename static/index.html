@@ -4498,6 +4498,7 @@
                 <span class="pos-sym">${escAttr(p.symbol || "???")}</span>
                 ${laneLbl ? `<span style="font-size:9px; padding:1px 4px; border:1px solid rgba(0,246,255,0.35); color:var(--cyan);">${escAttr(laneLbl)}</span>` : ""}
                 ${posStatus !== "OPEN" ? `<span style="font-size:9px; padding:1px 4px; border:1px solid rgba(255,31,143,0.75); color:#ff6ec7;">${escAttr(posStatus)}</span>` : ""}
+                ${p.price_status ? `<span style="font-size:9px; padding:1px 4px; border:1px solid rgba(255,180,0,0.85); color:#ffd166;">${escAttr(p.price_status)}</span>` : ""}
                 ${Number(p.copy_signal_wallets || 0) > 0 ? `<span class="copy-badge">[COPY x${Number(p.copy_signal_wallets)}]</span>` : ""}
                 <span class="pos-stop-badge">STOP ${escAttr(p.stop_status || "ARMED")}</span>
                 <span style="font-size:9.5px; color:var(--text-muted);">BARS ${Number(p.bars_held || 0)}/${Number(p.max_bars || 12)}</span>
@@ -5367,7 +5368,7 @@
           </div>
           <div class="hud-modal-kv">
             <div class="hud-modal-kv-lbl">MARK PRICE</div>
-            <div class="hud-modal-kv-val">${fmtPx(p.mark_price)} ${p.mark_live ? "● LIVE" : ""}</div>
+            <div class="hud-modal-kv-val">${fmtPx(p.mark_price)} ${p.price_status ? ("⚠ " + escModal(p.price_status)) : (p.mark_live ? "● LIVE" : "")}</div>
           </div>
           <div class="hud-modal-kv">
             <div class="hud-modal-kv-lbl">STOP (${Number(p.stop_r ?? -1).toFixed(2)}R)</div>

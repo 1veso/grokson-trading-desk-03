@@ -15,6 +15,10 @@ import tax
 import smart_wallets
 from feeds import jupiter_sell_price
 
+MEME_DEX_JUMP_PCT = 0.25
+MEME_DEX_DROP_CONFIRMATIONS = 3
+NO_RELIABLE_PRICE_MSG = "no reliable price"
+
 
 def _locked(fn):
     """Serialize position changes between the live exit thread and the main loop."""
@@ -44,6 +48,10 @@ class MonitorAgent:
         self._meme_partial_evt: Optional[Dict[str, Any]] = None
         self._liq_drop_strikes: Dict[str, int] = {}
         self._jupiter_sell_quote_fn = jupiter_sell_price
+        self._meme_last_good_px: Dict[str, float] = {}
+        self._meme_last_good_ts: Dict[str, float] = {}
+        self._meme_drop_streak: Dict[str, int] = {}
+        self._meme_price_status: Dict[str, str] = {}
         # Scale-out only reacts to prices observed by this version. Peaks stored in peak_price before
         # this process started are never used; the post-start peak per position is kept in meta so a
         # restart of this version does not forget a level it already saw.
@@ -178,15 +186,32 @@ class MonitorAgent:
             exit_reason: Optional[str] = None
             exit_px: Optional[float] = None
             if pos["lane"] == "meme":
-                self.ab_tick(pos_id, float(bar["h"]), float(bar["l"]), float(bar.get("c", bar["l"])), bar=True)
+                bh, bl, bc = float(bar["h"]), float(bar["l"]), float(bar.get("c", bar["l"]))
+                if bh == bl == bc:
+                    vpx, _ = self._validate_meme_dex_price(pos, bc)
+                    if vpx is None:
+                        continue
+                    bh = bl = bc = vpx
+                else:
+                    vh, _ = self._validate_meme_dex_price(pos, bh)
+                    if vh is None:
+                        continue
+                    vc, _ = self._validate_meme_dex_price(pos, bc)
+                    if vc is None:
+                        continue
+                    bh = vh
+                    bc = vc
+                    if bl > bh:
+                        bl = bh
+                self.ab_tick(pos_id, bh, bl, bc, bar=True, already_validated=True, pos=pos)
                 self._meme_partial_evt = None
-                exit_reason, exit_px = self._meme_step(pos, float(bar["h"]), float(bar["l"]))
+                exit_reason, exit_px = self._meme_step(pos, bh, bl)
                 if self._meme_partial_evt:
                     closed_events.append(self._meme_partial_evt)
                     self._meme_partial_evt = None
                 if not exit_reason and bars_held >= int(pos["max_bars"]):
                     if not (int(pos.get("trailing_active") or 0) and self._meme_cfg()["disable_time_exit_when_trailing"]):
-                        exit_reason, exit_px = "TIME_12", float(bar["c"])
+                        exit_reason, exit_px = "TIME_12", bc
             else:
                 partial_evt = None
                 gap_stop: Optional[float] = None
@@ -248,6 +273,8 @@ class MonitorAgent:
 
             if exit_reason and exit_px is not None:
                 evt = self._close_position(pos, exit_px, exit_reason, bars_held)
+                if evt.get("no_reliable_price"):
+                    continue
                 self.active_positions.pop(pos_id, None)
                 if not evt.get("already_closed"):
                     closed_events.append(evt)
@@ -328,6 +355,185 @@ class MonitorAgent:
             return False, None
         return False, self._gap_stops.get(pos["id"])
 
+    def _ensure_meme_price_state(self) -> None:
+        if not hasattr(self, "_meme_last_good_px"):
+            self._meme_last_good_px = {}
+        if not hasattr(self, "_meme_prev_good_px"):
+            self._meme_prev_good_px = {}
+        if not hasattr(self, "_meme_last_good_ts"):
+            self._meme_last_good_ts = {}
+        if not hasattr(self, "_meme_drop_streak"):
+            self._meme_drop_streak = {}
+        if not hasattr(self, "_meme_price_status"):
+            self._meme_price_status = {}
+
+    @staticmethod
+    def _decimals_of(pos: Dict[str, Any]) -> int:
+        try:
+            snap = json.loads(pos["wallet_snap_json"]) if pos.get("wallet_snap_json") else {}
+            if snap.get("decimals") is not None:
+                return int(snap["decimals"])
+        except Exception:
+            pass
+        return 6
+
+    def _get_meme_last_good(self, sid: str, fallback_entry: float = 0.0) -> float:
+        self._ensure_meme_price_state()
+        if sid in self._meme_last_good_px and self._meme_last_good_px[sid] > 0.0:
+            return float(self._meme_last_good_px[sid])
+        # Seed from persisted meme_marks_json if available (e.g. fresh manual_close monitor or restart)
+        if not sid.startswith("C:") and getattr(self, "db", None) is not None:
+            try:
+                raw = self.db.get_meta("meme_marks_json", "")
+                if raw:
+                    mm = (json.loads(raw) or {}).get(sid) or {}
+                    mpx = float(mm.get("px") or 0.0)
+                    if mpx > 0.0:
+                        self._meme_last_good_px[sid] = mpx
+                        return mpx
+            except Exception:
+                pass
+        if fallback_entry > 0.0:
+            self._meme_last_good_px[sid] = float(fallback_entry)
+            return float(fallback_entry)
+        return 0.0
+
+    def _set_meme_last_good(self, sid: str, px: float) -> None:
+        self._ensure_meme_price_state()
+        if px > 0.0:
+            prev = self._meme_last_good_px.get(sid)
+            if prev is not None and prev > 0.0:
+                self._meme_prev_good_px[sid] = float(prev)
+            self._meme_last_good_px[sid] = float(px)
+            self._meme_last_good_ts[sid] = time.time()
+
+    def _set_meme_price_status(self, sid: str, status: str) -> None:
+        self._ensure_meme_price_state()
+        self._meme_price_status[sid] = str(status or "")
+        if not sid.startswith("C:") and getattr(self, "db", None) is not None:
+            try:
+                raw = self.db.get_meta("meme_marks_json", "")
+                marks = json.loads(raw) if raw else {}
+                if not isinstance(marks, dict):
+                    marks = {}
+                cur = dict(marks.get(sid) or {})
+                lg = self._meme_last_good_px.get(sid)
+                if lg and lg > 0.0:
+                    cur["px"] = float(lg)
+                cur["ts"] = float(self._meme_last_good_ts.get(sid) or cur.get("ts") or time.time())
+                cur["price_status"] = str(status or "")
+                marks[sid] = cur
+                self.db.set_meta("meme_marks_json", json.dumps(marks))
+            except Exception:
+                pass
+
+    def get_meme_price_status(self, pos_id: str) -> str:
+        self._ensure_meme_price_state()
+        return str(self._meme_price_status.get(pos_id) or "")
+
+    def get_meme_last_good_price(self, pos_id: str) -> Optional[float]:
+        self._ensure_meme_price_state()
+        px = self._meme_last_good_px.get(pos_id)
+        return float(px) if (px is not None and px > 0.0) else None
+
+    def get_meme_mark(self, pos_id: str) -> Optional[Dict[str, Any]]:
+        """Validated HUD mark payload for a meme position (never returns an unconfirmed DexScreener spike)."""
+        self._ensure_meme_price_state()
+        px = self._meme_last_good_px.get(pos_id)
+        status = self._meme_price_status.get(pos_id, "")
+        if px is None and not status:
+            return None
+        out: Dict[str, Any] = {
+            "px": float(px or 0.0),
+            "ts": float(self._meme_last_good_ts.get(pos_id) or time.time()),
+        }
+        if status:
+            out["price_status"] = status
+        return out
+
+    def _fetch_jupiter_sell_price(
+        self,
+        pos_or_row: Dict[str, Any],
+        *,
+        mint: Optional[str] = None,
+        decimals: Optional[int] = None,
+        qty_ui: Optional[float] = None,
+    ) -> Optional[float]:
+        eff_mint = mint or pos_or_row.get("mint") or self._mint_of(pos_or_row)
+        if not eff_mint:
+            return None
+        eff_dec = int(decimals) if decimals is not None else self._decimals_of(pos_or_row)
+        eff_qty = float(qty_ui if qty_ui is not None else pos_or_row.get("qty") or 0.0)
+        if eff_qty <= 0.0:
+            return None
+        try:
+            q = self._jupiter_sell_quote_fn(str(eff_mint), eff_qty, decimals=eff_dec, timeout=3.5)
+            if q and float(q.get("price") or 0.0) > 0.0:
+                return float(q["price"])
+        except Exception:
+            pass
+        return None
+
+    def _validate_meme_dex_price(
+        self,
+        pos_or_row: Dict[str, Any],
+        dex_px: float,
+        *,
+        source_id: Optional[str] = None,
+        mint: Optional[str] = None,
+        decimals: Optional[int] = None,
+        qty_ui: Optional[float] = None,
+    ) -> tuple[Optional[float], str]:
+        """Validate a DexScreener meme price tick before updating peak, stop, partial, HUD, or shadow C.
+        - Within 25% of last good price: accept and update last good price.
+        - Moved > 25%: confirm with Jupiter. Not confirmed -> ignore tick.
+        - No Jupiter quote: above last good -> ignore; drop below last good seen 3x in a row -> real (rugs still close)."""
+        self._ensure_meme_price_state()
+        if dex_px <= 0.0:
+            return None, "invalid"
+        sid = source_id or str(pos_or_row.get("source_position_id") or pos_or_row.get("id") or "")
+        last_good = self._get_meme_last_good(sid, float(pos_or_row.get("entry_price") or 0.0))
+        rel_move = (abs(dex_px - last_good) / last_good) if last_good > 0.0 else 0.0
+        if rel_move <= MEME_DEX_JUMP_PCT + 1e-12:
+            self._meme_drop_streak[sid] = 0
+            self._set_meme_price_status(sid, "")
+            self._set_meme_last_good(sid, dex_px)
+            return float(dex_px), "dexscreener"
+
+        # DexScreener moved >25% from last good price -> confirm with Jupiter.
+        jup_px = self._fetch_jupiter_sell_price(pos_or_row, mint=mint, decimals=decimals, qty_ui=qty_ui)
+        if jup_px is not None and jup_px > 0.0:
+            same_dir = (dex_px > last_good and jup_px > last_good) or (dex_px < last_good and jup_px < last_good)
+            ratio = dex_px / jup_px
+            close_to_dex = (1.0 / (1.0 + MEME_DEX_JUMP_PCT)) <= ratio <= (1.0 + MEME_DEX_JUMP_PCT)
+            jup_confirms_drop = (
+                dex_px < last_good
+                and jup_px < last_good
+                and ((last_good - jup_px) / last_good) > MEME_DEX_JUMP_PCT
+            )
+            self._meme_drop_streak[sid] = 0
+            if same_dir and (close_to_dex or jup_confirms_drop):
+                self._set_meme_price_status(sid, "")
+                self._set_meme_last_good(sid, jup_px)
+                return float(jup_px), "jupiter_live"
+            # Not confirmed by Jupiter -> ignore the bogus DexScreener tick
+            return None, "unconfirmed_dex_jump"
+
+        # No Jupiter quote available
+        if dex_px > last_good:
+            self._meme_drop_streak[sid] = 0
+            return None, "unconfirmed_dex_jump"
+
+        # Drop below last good price with no Jupiter quote: 3 consecutive drops count as real (rugs still close)
+        streak = self._meme_drop_streak.get(sid, 0) + 1
+        self._meme_drop_streak[sid] = streak
+        if streak < MEME_DEX_DROP_CONFIRMATIONS:
+            self._set_meme_price_status(sid, NO_RELIABLE_PRICE_MSG)
+            return None, "drop_unconfirmed"
+        self._set_meme_price_status(sid, "")
+        self._set_meme_last_good(sid, dex_px)
+        return float(dex_px), "dexscreener_drop_confirmed"
+
     @_locked
     def check_meme_price(self, pos_id: str, px: float) -> Optional[Dict[str, Any]]:
         """Live 20s price check for an open meme position (no bar increment).
@@ -336,13 +542,18 @@ class MonitorAgent:
         pos = self.active_positions.get(pos_id)
         if not pos or px <= 0:
             return None
-        self.ab_tick(pos_id, px, px, px, bar=False)
+        valid_px, _ = self._validate_meme_dex_price(pos, float(px))
+        if valid_px is None:
+            return None
+        self.ab_tick(pos_id, valid_px, valid_px, valid_px, bar=False, already_validated=True, pos=pos)
         self._meme_partial_evt = None
-        reason, exit_px = self._meme_step(pos, px, px)
+        reason, exit_px = self._meme_step(pos, valid_px, valid_px)
         partial, self._meme_partial_evt = self._meme_partial_evt, None
         if not reason:
             return partial
         evt = self._close_position(pos, exit_px, reason, int(pos["bars_held"]))
+        if evt.get("no_reliable_price"):
+            return partial
         self.active_positions.pop(pos_id, None)
         if evt.get("already_closed"):
             return None
@@ -361,12 +572,95 @@ class MonitorAgent:
         except Exception:
             return None
 
-    def ab_tick(self, source_id: str, hi: float, lo: float, close: float, bar: bool = False) -> List[Dict[str, Any]]:
-        """Advance open Strategy C shadow rows for a source position (works even after Strategy A closed)."""
+    def _source_snap(self, conn, source_id: str, pos: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if pos and pos.get("wallet_snap_json"):
+            try:
+                return json.loads(pos["wallet_snap_json"])
+            except Exception:
+                return {}
+        try:
+            r = conn.execute("SELECT wallet_snap_json FROM positions WHERE id=?", (source_id,)).fetchone()
+            if r and r["wallet_snap_json"]:
+                return json.loads(r["wallet_snap_json"])
+        except Exception:
+            pass
+        return {}
+
+    def ab_tick(
+        self,
+        source_id: str,
+        hi: float,
+        lo: float,
+        close: float,
+        bar: bool = False,
+        *,
+        already_validated: bool = False,
+        pos: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Advance open Strategy C shadow rows for a source position (works even after Strategy A closed).
+        Applies the same Jupiter-first & 25% jump / 3-drop price rules as Strategy A."""
         if not self._ab_enabled() or hi <= 0:
             return []
+        cfg = self._meme_cfg()
+        evts: List[Dict[str, Any]] = []
         with self.db.connect() as conn:
-            evts = ab_shadow.tick_c(conn, source_id, hi, lo, close, bar, self._meme_cfg())
+            rows = conn.execute(
+                "SELECT * FROM ab_shadow_trades WHERE variant='C' AND status='OPEN' AND source_position_id=?",
+                (source_id,),
+            ).fetchall()
+            snap = self._source_snap(conn, source_id, pos=pos) if rows else {}
+            snap_dec = int(snap["decimals"]) if snap.get("decimals") is not None else 6
+            for r in rows:
+                row = dict(r)
+                mint = row.get("mint") or snap.get("mint")
+                c_sid = source_id
+                r_hi, r_lo, r_close = float(hi), float(lo), float(close)
+                if not already_validated:
+                    if r_hi == r_lo == r_close:
+                        vpx, _ = self._validate_meme_dex_price(
+                            row, r_close, source_id=c_sid, mint=mint, decimals=snap_dec, qty_ui=float(row["qty"]),
+                        )
+                        if vpx is None:
+                            continue
+                        r_hi = r_lo = r_close = vpx
+                    else:
+                        vh, _ = self._validate_meme_dex_price(
+                            row, r_hi, source_id=c_sid, mint=mint, decimals=snap_dec, qty_ui=float(row["qty"]),
+                        )
+                        if vh is None:
+                            continue
+                        vc, _ = self._validate_meme_dex_price(
+                            row, r_close, source_id=c_sid, mint=mint, decimals=snap_dec, qty_ui=float(row["qty"]),
+                        )
+                        if vc is None:
+                            continue
+                        r_hi = vh
+                        r_close = vc
+                        if r_lo > r_hi:
+                            r_lo = r_hi
+                res = ab_shadow.c_step(row, r_hi, r_lo, r_close, bar, cfg)
+                if res:
+                    c_pos_proxy = {
+                        "id": source_id,
+                        "source_position_id": source_id,
+                        "lane": "meme",
+                        "entry_price": float(row["entry_price"]),
+                        "qty": float(row["qty"]),
+                        "mint": mint,
+                    }
+                    exec_px, _ = self._resolve_meme_paper_exit_price(
+                        c_pos_proxy, float(res["exit_price"]), qty_override=float(row["qty"]),
+                        reason=str(res["exit_reason"]), source_id=c_sid, mint=mint, decimals=snap_dec,
+                    )
+                    if exec_px is None:
+                        # No reliable price -> keep shadow C open
+                        continue
+                    evts.append(ab_shadow.close_c(conn, row, exec_px, res["exit_reason"]))
+                else:
+                    conn.execute(
+                        "UPDATE ab_shadow_trades SET stop_price=?, peak_price=?, trailing_active=?, bars_held=? WHERE id=?",
+                        (float(row["stop_price"]), float(row["peak_price"]), int(row["trailing_active"]), int(row["bars_held"]), row["id"]),
+                    )
         for ev in evts:
             self.db.log_event("monitor", "AB_SHADOW_CLOSED", f"[C shadow] {ev['symbol']} {ev['exit_reason']} net=${ev['net_pnl_usd']:+.2f}", symbol=ev["symbol"])
         return evts
@@ -382,8 +676,31 @@ class MonitorAgent:
         reason = self._tripwire_reason(snap, px, liq, dev_bal, holders_bal)
         if not reason:
             return []
+        snap_dec = int(snap["decimals"]) if (snap and snap.get("decimals") is not None) else 6
+        evts: List[Dict[str, Any]] = []
         with self.db.connect() as conn:
-            return ab_shadow.close_c_for_source(conn, source_id, max(px, 0.0), reason)
+            for r in conn.execute(
+                "SELECT * FROM ab_shadow_trades WHERE variant='C' AND status='OPEN' AND source_position_id=?",
+                (source_id,),
+            ).fetchall():
+                row = dict(r)
+                mint = row.get("mint") or (snap.get("mint") if snap else None)
+                c_pos_proxy = {
+                    "id": source_id,
+                    "source_position_id": source_id,
+                    "lane": "meme",
+                    "entry_price": float(row["entry_price"]),
+                    "qty": float(row["qty"]),
+                    "mint": mint,
+                }
+                exec_px, _ = self._resolve_meme_paper_exit_price(
+                    c_pos_proxy, max(float(px), 0.0), qty_override=float(row["qty"]),
+                    reason=reason, source_id=source_id, mint=mint, decimals=snap_dec,
+                )
+                if exec_px is None:
+                    continue
+                evts.append(ab_shadow.close_c(conn, row, exec_px, reason))
+        return evts
 
     # ---------- trailing-stop engine ----------
     def _meme_cfg(self) -> Dict[str, Any]:
@@ -602,37 +919,60 @@ class MonitorAgent:
         fallback_px: float,
         qty_override: Optional[float] = None,
         reason: str = "",
-    ) -> tuple[float, str]:
-        """For PAPER meme exits, try a fresh executable Jupiter sell quote; fall back safely to DexScreener mark."""
+        *,
+        source_id: Optional[str] = None,
+        mint: Optional[str] = None,
+        decimals: Optional[int] = None,
+    ) -> tuple[Optional[float], str]:
+        """Jupiter decides every PAPER meme sale price. Never throw away a Jupiter quote because DexScreener disagrees.
+        No Jupiter quote: allow DexScreener only if <= last good price (and >25% drops confirmed 3x in a row).
+        Otherwise refuse the sale (return None, 'no reliable price') so the trade stays open."""
         if (
             pos.get("lane") != "meme"
             or str(self.settings.get("mode", "PAPER")).upper() != "PAPER"
-            or fallback_px <= 0.0
-            or reason == "POOL_GONE"
         ):
             return float(fallback_px), "dexscreener_fallback"
-        mint = self._mint_of(pos)
-        if not mint:
-            return float(fallback_px), "dexscreener_fallback"
-        decimals = 6
-        try:
-            snap = json.loads(pos["wallet_snap_json"]) if pos.get("wallet_snap_json") else {}
-            if snap.get("decimals") is not None:
-                decimals = int(snap["decimals"])
-        except Exception:
-            decimals = 6
+        if reason == "POOL_GONE":
+            return 0.0, "dexscreener_fallback"
+        self._ensure_meme_price_state()
+        sid = source_id or str(pos.get("source_position_id") or pos.get("id") or "")
         qty_ui = float(qty_override if qty_override is not None else pos.get("qty") or 0.0)
-        if qty_ui <= 0.0:
-            return float(fallback_px), "dexscreener_fallback"
-        try:
-            q = self._jupiter_sell_quote_fn(mint, qty_ui, decimals=decimals, timeout=3.5)
-            if q and float(q.get("price") or 0.0) > 0.0:
-                exec_px = float(q["price"])
-                # Guard against absurd decimal-mismatch quotes (<0.25x or >3.0x fallback)
-                if float(fallback_px) * 0.25 <= exec_px <= float(fallback_px) * 3.0:
-                    return exec_px, "jupiter_live"
-        except Exception:
-            pass
+        jup_px = self._fetch_jupiter_sell_price(pos, mint=mint, decimals=decimals, qty_ui=qty_ui)
+        if jup_px is not None and jup_px > 0.0:
+            self._meme_drop_streak[sid] = 0
+            self._set_meme_price_status(sid, "")
+            self._set_meme_last_good(sid, jup_px)
+            return float(jup_px), "jupiter_live"
+
+        # No Jupiter quote: DexScreener allowed ONLY if not above last good price.
+        # For STOP/TRAILING_STOP triggered by a downward tick, stop_price sits between the new tick (last_good)
+        # and the prior confirmed good price (prev_good), so ceiling is max(last_good, prev_good).
+        last_good = self._get_meme_last_good(sid, float(pos.get("entry_price") or 0.0))
+        prev_good = float(self._meme_prev_good_px.get(sid) or 0.0)
+        if reason in ("STOP", "TRAILING_STOP") and prev_good > last_good > 0.0:
+            ceiling = prev_good
+        else:
+            ceiling = last_good
+        if fallback_px <= 0.0 or (ceiling > 0.0 and float(fallback_px) > ceiling * (1.0 + 1e-12)):
+            self._set_meme_price_status(sid, NO_RELIABLE_PRICE_MSG)
+            return None, NO_RELIABLE_PRICE_MSG
+        is_rug_tripwire = (
+            reason == "LIQUIDITY_PULLED"
+            or reason.startswith("DEV_SOLD")
+            or reason.startswith("HOLDERS_EXIT")
+        )
+        if (
+            not is_rug_tripwire
+            and last_good > 0.0
+            and ((last_good - float(fallback_px)) / last_good) > MEME_DEX_JUMP_PCT + 1e-12
+        ):
+            if self._meme_drop_streak.get(sid, 0) < MEME_DEX_DROP_CONFIRMATIONS:
+                streak = self._meme_drop_streak.get(sid, 0) + 1
+                self._meme_drop_streak[sid] = streak
+                if streak < MEME_DEX_DROP_CONFIRMATIONS:
+                    self._set_meme_price_status(sid, NO_RELIABLE_PRICE_MSG)
+                    return None, NO_RELIABLE_PRICE_MSG
+        self._set_meme_price_status(sid, "")
         return float(fallback_px), "dexscreener_fallback"
 
     def _scale_leg_done(self, pos_id: str, suffix: str) -> bool:
@@ -693,7 +1033,10 @@ class MonitorAgent:
         qty = float(pos["qty"]); pq = qty * frac
         quote_source = "mark"
         if pos.get("lane") == "meme":
-            px, quote_source = self._resolve_meme_paper_exit_price(pos, px, qty_override=pq, reason=reason)
+            resolved_px, quote_source = self._resolve_meme_paper_exit_price(pos, px, qty_override=pq, reason=reason)
+            if resolved_px is None:
+                return None
+            px = resolved_px
         entry = float(pos["entry_price"])
         perp_fee_rate = float(self.settings.get("hl_taker_fee_bp", 4.5)) / 10000.0
         fee_rate = 0.0025 if pos["lane"] == "meme" else perp_fee_rate
@@ -805,6 +1148,8 @@ class MonitorAgent:
                     return None
         self._liq_drop_strikes.pop(pos_id, None)
         evt = self._close_position(pos, 0.0 if reason == "POOL_GONE" else current_price, reason, int(pos["bars_held"]))
+        if evt.get("no_reliable_price"):
+            return None
         self.active_positions.pop(pos_id, None)
         return evt
 
@@ -861,6 +1206,9 @@ class MonitorAgent:
                 self.db.log_event("monitor", "FLATTEN_NO_PRICE", f"{pos['symbol']} kept open: no live price", level="CRITICAL", symbol=pos["symbol"])
                 continue
             evt = self._close_position(pos, px, "FLATTEN", int(pos["bars_held"]), px_is_fill=True)
+            if evt.get("no_reliable_price"):
+                self.db.log_event("monitor", "FLATTEN_NO_PRICE", f"{pos['symbol']} kept open: no reliable price", level="CRITICAL", symbol=pos["symbol"])
+                continue
             self.active_positions.pop(pos_id, None)
             if not evt.get("already_closed"):
                 closed.append(evt)
@@ -872,7 +1220,7 @@ class MonitorAgent:
             row = conn.execute("SELECT status FROM positions WHERE id=?", (pos_id,)).fetchone()
         return bool(row) and row["status"] in ("OPEN", "UNPRICED")
 
-    def _close_position(self, pos: Dict[str, Any], exit_px: float, reason: str, bars_held: int, px_is_fill: bool = False) -> Dict[str, Any]:
+    def _close_position(self, pos: Dict[str, Any], exit_px: float, reason: str, bars_held: int, px_is_fill: bool = False, px_is_override: bool = False) -> Dict[str, Any]:
         # Guard: the HUD (server.py) may have manually closed this row in SQLite while we held it in memory.
         if not self._db_still_open(pos["id"]):
             self.active_positions.pop(pos["id"], None)
@@ -881,8 +1229,22 @@ class MonitorAgent:
         entry_px = float(pos["entry_price"])
         short = str(pos.get("side") or "LONG").upper() == "SHORT"
         quote_source = "mark"
-        if pos.get("lane") == "meme":
-            exit_px, quote_source = self._resolve_meme_paper_exit_price(pos, exit_px, qty_override=qty, reason=reason)
+        if pos.get("lane") == "meme" and not px_is_override:
+            resolved_exit_px, quote_source = self._resolve_meme_paper_exit_price(pos, exit_px, qty_override=qty, reason=reason)
+            if resolved_exit_px is None:
+                self.db.log_event(
+                    "monitor", "NO_RELIABLE_PRICE",
+                    f"{pos['symbol']} {reason} kept open: {NO_RELIABLE_PRICE_MSG}",
+                    level="WARN", symbol=pos["symbol"],
+                )
+                return {
+                    "position_id": pos["id"],
+                    "symbol": pos["symbol"],
+                    "kept_open": True,
+                    "no_reliable_price": True,
+                    "quote_source": quote_source,
+                }
+            exit_px = resolved_exit_px
         raw_exit_px = float(exit_px)
         stop_slip_usd = 0.0
         if (

@@ -257,8 +257,17 @@ def fetch_manual_exit_price(pos):
         try:
             if pos.get("lane") == "meme":
                 from agents.monitor import MonitorAgent
-                from feeds import dexscreener_token
+                from feeds import dexscreener_token, jupiter_sell_price
                 mint = MonitorAgent._mint_of(pos) or pos.get("symbol")
+                decimals = MonitorAgent._decimals_of(pos)
+                qty_ui = float(pos.get("qty") or 0.0)
+                if mint and qty_ui > 0:
+                    try:
+                        q = jupiter_sell_price(str(mint), qty_ui, decimals=decimals, timeout=3.5)
+                        if q and float(q.get("price") or 0.0) > 0.0:
+                            return float(q["price"]), "jupiter_live"
+                    except Exception:
+                        pass
                 pairs = dexscreener_token(str(mint), timeout=3.0).get("pairs") or []
                 px = float((pairs[0] or {}).get("priceUsd") or 0.0) if pairs else 0.0
                 if px > 0:
@@ -348,7 +357,9 @@ def manual_close_position(db, settings, position_id, exit_price_override=None,
     if mode == "LIVE":
         px = (live_close_fn or (lambda p, x: _live_venue_close(db, gov, settings, p, x)))(pos, px)
     mon = _manual_monitor(db, gov, settings)
-    evt = mon._close_position(pos, float(px), "MANUAL_CLOSE", int(pos.get("bars_held") or 0), px_is_fill=True)
+    evt = mon._close_position(pos, float(px), "MANUAL_CLOSE", int(pos.get("bars_held") or 0), px_is_fill=True, px_is_override=(src == "override"))
+    if evt.get("no_reliable_price"):
+        raise ManualCloseError(502, "no reliable price")
     if evt.get("already_closed"):
         raise ManualCloseError(409, "position_already_closed")
     equity = round(gov.get_equity(), 2)
