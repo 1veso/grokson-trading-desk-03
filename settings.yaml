@@ -116,6 +116,7 @@ optional_entry_filters:
 
 reentry_cooldown_min: 60
 meme_no_rebuy_after_exit_hours: 24
+meme_loss_block_hours: 24           # always on: after a losing meme trade, block that coin (mint + symbol) for 24h
 
 meme_tripwires:
   dev_arm_pct: 0.5

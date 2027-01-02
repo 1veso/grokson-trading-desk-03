@@ -333,6 +333,57 @@ class RiskGovernor:
             return float(by_lane[lane])
         return float(self.settings["total_open_risk_cap"])
 
+    _LEG_SUFFIXES = ("-P075", "-P150", "-P2R")
+
+    def _meme_loss_block(self, conn, symbol: str, mint: Optional[str], now: float) -> Optional[str]:
+        """Always-on rule: after a losing meme trade (whole position net < 0 over all legs), block that coin
+        by symbol and by mint for meme_loss_block_hours (24h). VOID trades (net 0) are not losses."""
+        hours = float(self.settings.get("meme_loss_block_hours", 24.0))
+        if hours <= 0:
+            return None
+        cutoff = now - hours * 3600.0
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM positions WHERE lane='meme' AND status='CLOSED'"
+        ).fetchall()]
+
+        def parent(pid: str) -> str:
+            for suf in self._LEG_SUFFIXES:
+                if pid.endswith(suf):
+                    return pid[: -len(suf)]
+            return pid
+
+        by_id = {str(r["id"]): r for r in rows}
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for r in rows:
+            pid = parent(str(r["id"]))
+            if pid not in by_id:
+                continue  # rest still open: not a finished trade
+            groups.setdefault(pid, []).append(r)
+        for pid, legs in groups.items():
+            base = by_id[pid]
+            closed_at = max(float(l.get("closed_at") or 0.0) for l in legs)
+            if closed_at < cutoff:
+                continue
+            if any(str(l.get("exit_reason") or "").upper() == "VOID" for l in legs):
+                continue
+            net = sum(float(l.get("net_pnl_usd") or 0.0) for l in legs)
+            if net >= 0.0:
+                continue
+            same_symbol = str(base.get("symbol") or "").upper() == str(symbol or "").upper()
+            same_mint = False
+            if mint:
+                for l in legs:
+                    try:
+                        snap = json.loads(l.get("wallet_snap_json") or "{}") or {}
+                    except Exception:
+                        snap = {}
+                    if str(snap.get("mint") or "") == str(mint):
+                        same_mint = True
+                        break
+            if same_symbol or same_mint:
+                return f"loss_block_24h:{symbol}"
+        return None
+
     def can_open_symbol(
         self,
         symbol: str,
@@ -356,6 +407,10 @@ class RiskGovernor:
             pend_row = conn.execute("SELECT id FROM tickets WHERE symbol = ? AND status IN ('APPROVED','PENDING')", (symbol,)).fetchone()
             if pend_row:
                 return f"already_pending:{symbol}"
+            if lane == "meme":
+                loss_block = self._meme_loss_block(conn, symbol, mint, now)
+                if loss_block:
+                    return loss_block
             if lane == "meme" and opt_filter(self.settings, "use_meme_rebuy_cooldown"):
                 lockout_h = float(self.settings.get("meme_no_rebuy_after_exit_hours", 24))
                 cutoff = now - (lockout_h * 3600.0)

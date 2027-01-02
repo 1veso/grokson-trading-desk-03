@@ -71,7 +71,8 @@ A_sh,C_sh=ab('SH','A')['net_pnl_usd'],ab('SH','C')['net_pnl_usd']
 ok(ab('SH','C')['exit_reason']=='TRAILING_STOP' and C_sh>300 and gov.get_daily_pnl()==dp1,f"b2 SHAKEOUT->5x: A ${A_sh:+.2f} (exited early) vs C ${C_sh:+.2f} (rode 5x); governor untouched by C")
 # --- rug tripwire closes both
 openpos('RG','meme','LONG',1.0,0.9,1.2,100)
-mon.check_meme_tripwires('RG',0.0,0.0)
+mon.check_meme_tripwires('RG',0.0,0.0); mon.check_meme_tripwires('RG',0.0,0.0)  # empty Dex answers 1 and 2: stays open
+mon.check_meme_tripwires('RG',0.0,0.0)  # 3rd empty answer in a row, no Jupiter -> POOL_GONE at 0
 ok(ab('RG','A')['exit_reason']=='POOL_GONE' and ab('RG','C')['exit_reason']=='POOL_GONE','rug tripwire closes A and C')
 mon=mon2
 # e perps LONG

@@ -17,6 +17,7 @@ from feeds import jupiter_sell_price
 
 MEME_DEX_JUMP_PCT = 0.25
 MEME_DEX_DROP_CONFIRMATIONS = 3
+MEME_POOL_GONE_CONFIRMATIONS = 3
 NO_RELIABLE_PRICE_MSG = "no reliable price"
 
 
@@ -206,12 +207,15 @@ class MonitorAgent:
                 self.ab_tick(pos_id, bh, bl, bc, bar=True, already_validated=True, pos=pos)
                 self._meme_partial_evt = None
                 exit_reason, exit_px = self._meme_step(pos, bh, bl)
-                if self._meme_partial_evt:
-                    closed_events.append(self._meme_partial_evt)
-                    self._meme_partial_evt = None
+                live = self._drop_confirmed_live_px(pos_id, bc, exit_reason)
+                if live is not None:
+                    exit_px = live
                 if not exit_reason and bars_held >= int(pos["max_bars"]):
                     if not (int(pos.get("trailing_active") or 0) and self._meme_cfg()["disable_time_exit_when_trailing"]):
                         exit_reason, exit_px = "TIME_12", bc
+                if self._meme_partial_evt:
+                    closed_events.append(self._meme_partial_evt)
+                    self._meme_partial_evt = None
             else:
                 partial_evt = None
                 gap_stop: Optional[float] = None
@@ -366,6 +370,10 @@ class MonitorAgent:
             self._meme_drop_streak = {}
         if not hasattr(self, "_meme_price_status"):
             self._meme_price_status = {}
+        if not hasattr(self, "_meme_valid_src"):
+            self._meme_valid_src: Dict[str, str] = {}
+        if not hasattr(self, "_meme_empty_streak"):
+            self._meme_empty_streak: Dict[str, int] = {}
 
     @staticmethod
     def _decimals_of(pos: Dict[str, Any]) -> int:
@@ -489,9 +497,28 @@ class MonitorAgent:
         - Moved > 25%: confirm with Jupiter. Not confirmed -> ignore tick.
         - No Jupiter quote: above last good -> ignore; drop below last good seen 3x in a row -> real (rugs still close)."""
         self._ensure_meme_price_state()
+        sid = source_id or str(pos_or_row.get("source_position_id") or pos_or_row.get("id") or "")
+        px_out, src = self._validate_meme_dex_price_inner(
+            pos_or_row, dex_px, sid, mint=mint, decimals=decimals, qty_ui=qty_ui,
+        )
+        if dex_px > 0.0:
+            self._meme_empty_streak[sid] = 0  # any non-empty DexScreener answer resets the empty/zero counter
+        if px_out is not None:
+            self._meme_valid_src[sid] = src
+        return px_out, src
+
+    def _validate_meme_dex_price_inner(
+        self,
+        pos_or_row: Dict[str, Any],
+        dex_px: float,
+        sid: str,
+        *,
+        mint: Optional[str] = None,
+        decimals: Optional[int] = None,
+        qty_ui: Optional[float] = None,
+    ) -> tuple[Optional[float], str]:
         if dex_px <= 0.0:
             return None, "invalid"
-        sid = source_id or str(pos_or_row.get("source_position_id") or pos_or_row.get("id") or "")
         last_good = self._get_meme_last_good(sid, float(pos_or_row.get("entry_price") or 0.0))
         rel_move = (abs(dex_px - last_good) / last_good) if last_good > 0.0 else 0.0
         if rel_move <= MEME_DEX_JUMP_PCT + 1e-12:
@@ -516,8 +543,11 @@ class MonitorAgent:
                 self._set_meme_price_status(sid, "")
                 self._set_meme_last_good(sid, jup_px)
                 return float(jup_px), "jupiter_live"
-            # Not confirmed by Jupiter -> ignore the bogus DexScreener tick
-            return None, "unconfirmed_dex_jump"
+            # DexScreener not confirmed, but Jupiter has a quote: Jupiter decides this check
+            # (stop, trailing stop, time exit, HUD mark).
+            self._set_meme_price_status(sid, "")
+            self._set_meme_last_good(sid, jup_px)
+            return float(jup_px), "jupiter_live"
 
         # No Jupiter quote available
         if dex_px > last_good:
@@ -534,20 +564,60 @@ class MonitorAgent:
         self._set_meme_last_good(sid, dex_px)
         return float(dex_px), "dexscreener_drop_confirmed"
 
+    def _drop_confirmed_live_px(self, sid: str, live_px: float, reason: Optional[str]) -> Optional[float]:
+        """No Jupiter + Dex drop confirmed 3x in a row: book the live DexScreener price, never the higher stop."""
+        self._ensure_meme_price_state()
+        if reason in ("STOP", "TRAILING_STOP") and self._meme_valid_src.get(sid) == "dexscreener_drop_confirmed" and live_px > 0:
+            return float(live_px)
+        return None
+
+    def _meme_empty_answer(
+        self,
+        sid: str,
+        pos_or_row: Dict[str, Any],
+        *,
+        mint: Optional[str] = None,
+        decimals: Optional[int] = None,
+        qty_ui: Optional[float] = None,
+    ) -> tuple[Optional[float], bool]:
+        """Empty/zero DexScreener answer. Returns (jupiter_px, book_zero).
+        Jupiter quote -> use it (caller runs the normal stop/trail check). No Jupiter -> count; book 0 only on the 3rd in a row."""
+        self._ensure_meme_price_state()
+        jup_px = self._fetch_jupiter_sell_price(pos_or_row, mint=mint, decimals=decimals, qty_ui=qty_ui)
+        if jup_px is not None and jup_px > 0.0:
+            self._meme_empty_streak[sid] = 0
+            self._meme_drop_streak[sid] = 0
+            self._meme_valid_src[sid] = "jupiter_live"
+            self._set_meme_price_status(sid, "")
+            self._set_meme_last_good(sid, jup_px)
+            return float(jup_px), False
+        n = self._meme_empty_streak.get(sid, 0) + 1
+        self._meme_empty_streak[sid] = n
+        if n < MEME_POOL_GONE_CONFIRMATIONS:
+            self._set_meme_price_status(sid, NO_RELIABLE_PRICE_MSG)
+            return None, False
+        return None, True
+
     @_locked
-    def check_meme_price(self, pos_id: str, px: float) -> Optional[Dict[str, Any]]:
+    def check_meme_price(self, pos_id: str, px: float, dex_tick: bool = True) -> Optional[Dict[str, Any]]:
         """Live 20s price check for an open meme position (no bar increment).
         Returns the close event, or the PARTIAL_2R event (evt["partial"]=True); a close that follows a partial
         on the same tick carries it as evt["partial_evt"]."""
         pos = self.active_positions.get(pos_id)
         if not pos or px <= 0:
             return None
-        valid_px, _ = self._validate_meme_dex_price(pos, float(px))
-        if valid_px is None:
-            return None
+        if dex_tick:
+            valid_px, _ = self._validate_meme_dex_price(pos, float(px))
+            if valid_px is None:
+                return None
+        else:
+            valid_px = float(px)
         self.ab_tick(pos_id, valid_px, valid_px, valid_px, bar=False, already_validated=True, pos=pos)
         self._meme_partial_evt = None
         reason, exit_px = self._meme_step(pos, valid_px, valid_px)
+        live = self._drop_confirmed_live_px(pos_id, valid_px, reason)
+        if live is not None:
+            exit_px = live
         partial, self._meme_partial_evt = self._meme_partial_evt, None
         if not reason:
             return partial
@@ -648,13 +718,17 @@ class MonitorAgent:
                         "qty": float(row["qty"]),
                         "mint": mint,
                     }
-                    exec_px, _ = self._resolve_meme_paper_exit_price(
+                    exec_px, _src = self._resolve_meme_paper_exit_price(
                         c_pos_proxy, float(res["exit_price"]), qty_override=float(row["qty"]),
                         reason=str(res["exit_reason"]), source_id=c_sid, mint=mint, decimals=snap_dec,
                     )
                     if exec_px is None:
                         # No reliable price -> keep shadow C open
                         continue
+                    if _src != "jupiter_live":
+                        live = self._drop_confirmed_live_px(c_sid, r_close, str(res["exit_reason"]))
+                        if live is not None and _src == "dexscreener_fallback":
+                            exec_px = live
                     evts.append(ab_shadow.close_c(conn, row, exec_px, res["exit_reason"]))
                 else:
                     conn.execute(
@@ -674,6 +748,27 @@ class MonitorAgent:
     def ab_tripwire(self, source_id: str, snap: Dict[str, Any], px: float, liq: float,
                     dev_bal: Optional[float] = None, holders_bal: Optional[Dict[str, float]] = None) -> List[Dict[str, Any]]:
         reason = self._tripwire_reason(snap, px, liq, dev_bal, holders_bal)
+        if reason == "POOL_GONE":
+            with self.db.connect() as conn:
+                c_rows = [dict(r) for r in conn.execute(
+                    "SELECT * FROM ab_shadow_trades WHERE variant='C' AND status='OPEN' AND source_position_id=?",
+                    (source_id,),
+                ).fetchall()]
+            if not c_rows:
+                return []
+            c0 = c_rows[0]
+            snap_dec0 = int(snap["decimals"]) if (snap and snap.get("decimals") is not None) else 6
+            jup_px, book_zero = self._meme_empty_answer(
+                source_id, c0, mint=c0.get("mint") or (snap.get("mint") if snap else None),
+                decimals=snap_dec0, qty_ui=float(c0["qty"]),
+            )
+            if jup_px is not None:
+                return self.ab_tick(source_id, jup_px, jup_px, jup_px, bar=False, already_validated=True)
+            if not book_zero:
+                return []
+        elif px > 0:
+            self._ensure_meme_price_state()
+            self._meme_empty_streak[source_id] = 0
         if not reason:
             return []
         snap_dec = int(snap["decimals"]) if (snap and snap.get("decimals") is not None) else 6
@@ -1129,6 +1224,17 @@ class MonitorAgent:
             return None
         snap = json.loads(pos["wallet_snap_json"]) if pos.get("wallet_snap_json") else {}
         reason = self._tripwire_reason(snap, current_price, current_liq_usd, current_dev_bal, current_holders_bal)
+        if reason == "POOL_GONE":
+            # Empty/zero DexScreener answer: never close at 0 on a single answer.
+            jup_px, book_zero = self._meme_empty_answer(pos_id, pos)
+            if jup_px is not None:
+                # Jupiter has a quote: keep trading; Jupiter price drives stop/trail as usual.
+                return self.check_meme_price(pos_id, jup_px, dex_tick=False)
+            if not book_zero:
+                return None
+        elif current_price > 0:
+            self._ensure_meme_price_state()
+            self._meme_empty_streak[pos_id] = 0
         if not reason:
             self._liq_drop_strikes.pop(pos_id, None)
             return None
